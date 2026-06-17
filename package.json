@@ -1,0 +1,24 @@
+{
+  "name": "@applause/feetbag",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "bun test --preload ./tests/setup.ts tests src"
+  },
+  "dependencies": {
+    "gsap": "^3.13.0"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "bun-types": "^1.3.13",
+    "happy-dom": "^20.9.0",
+    "typescript": "^5.5.0"
+  }
+}
