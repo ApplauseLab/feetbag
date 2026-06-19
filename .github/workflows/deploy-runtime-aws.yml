@@ -1,0 +1,43 @@
+name: Deploy Feetbag Runtime To AWS
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Runtime channel to update
+        required: true
+        default: staging
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'eu-central-1' }}
+      - run: bun install --frozen-lockfile
+      - run: bun run test
+      - run: bun run typecheck
+      - name: Deploy runtime
+        env:
+          CHANNEL: ${{ github.event.inputs.channel || 'staging' }}
+          VERSION: ${{ github.sha }}
+          AWS_REGION: ${{ vars.AWS_REGION || 'eu-central-1' }}
+          FEETBAG_RUNTIME_BUCKET: ${{ vars.FEETBAG_RUNTIME_BUCKET }}
+          FEETBAG_RUNTIME_BASE_URL: ${{ vars.FEETBAG_RUNTIME_BASE_URL }}
+          PRESIGN_RUNTIME_URL: ${{ vars.PRESIGN_RUNTIME_URL || 'true' }}
+          PRESIGN_EXPIRES_IN: ${{ vars.PRESIGN_EXPIRES_IN || '43200' }}
+          CLOUDFRONT_DISTRIBUTION_ID: ${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}
+        run: ./scripts/deploy-runtime-aws.sh

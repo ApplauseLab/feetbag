@@ -1,4 +1,4 @@
-# Hosted Runtime
+# AWS Hosted Runtime
 
 Feetbag supports two integration modes:
 
@@ -10,29 +10,65 @@ Feetbag supports two integration modes:
 The loader defaults to:
 
 ```text
-https://applauselab.github.io/feetbag/channels/staging.json
+https://feetbag-runtime.applauselab.dev/channels/staging.json
 ```
 
-The manifest points at an immutable runtime bundle:
+For private AWS hosting, most host apps should pass a signed or app-proxied `manifestUrl`. The manifest points at an immutable runtime bundle:
 
 ```json
 {
   "channel": "staging",
   "version": "<git-sha>",
-  "runtimeUrl": "https://ApplauseLab.github.io/feetbag/releases/<git-sha>/index.js"
+  "runtimeUrl": "https://feetbag-runtime.applauselab.dev/releases/<git-sha>/index.js"
 }
 ```
 
 Updating `channels/staging.json` rolls every live-loader host app forward on the next page load. Repointing it to an older release rolls the widget back without redeploying host apps.
 
+## Privacy Model
+
+The runtime bucket is private. Browser access should happen through one of:
+
+- CloudFront signed URLs in `manifestUrl` and `runtimeUrl`.
+- A host app backend endpoint that returns a signed manifest.
+- A CloudFront or API Gateway layer that checks auth and returns the manifest/runtime.
+
+The loader also supports `runtimeLoadMode: "fetch"` with `manifestRequestInit` and `runtimeRequestInit` for authenticated fetches. In that mode it imports the fetched runtime through a local blob URL, which allows headers that native dynamic `import()` cannot send.
+
 ## Deployment
 
-The `Deploy Feetbag Runtime` workflow builds the runtime, copies `dist/runtime/index.js` into `releases/<git-sha>/index.js`, writes `channels/<channel>.json`, and pushes those files to the persistent `gh-pages` branch. Older release files remain available for rollback or host-level pinning.
+The AWS deploy script builds the runtime, creates a private S3 bucket if needed, uploads `dist/runtime/index.js` to `releases/<git-sha>/index.js`, and writes `channels/<channel>.json`.
+
+```sh
+AWS_PROFILE=xheal-staging ./scripts/deploy-runtime-aws.sh
+```
+
+Environment variables:
+
+- `CHANNEL`, default `staging`.
+- `VERSION`, default current git SHA.
+- `AWS_REGION`, default `eu-central-1`.
+- `FEETBAG_RUNTIME_BUCKET`, default `applauselab-feetbag-runtime-<account>-<region>`.
+- `FEETBAG_RUNTIME_BASE_URL`, default `s3://<bucket>`.
+- `PRESIGN_RUNTIME_URL=true` writes a presigned runtime URL into the channel manifest.
+- `PRESIGN_EXPIRES_IN`, default `43200` seconds.
+- `CLOUDFRONT_DISTRIBUTION_ID`, optional manifest invalidation target.
+
+For a quick private staging deployment without CloudFront, run:
+
+```sh
+AWS_PROFILE=xheal-staging PRESIGN_RUNTIME_URL=true ./scripts/deploy-runtime-aws.sh
+```
+
+The script prints a signed manifest URL. Host apps can pass that URL as `manifestUrl`. This is private and browser-usable, but it expires. For stable no-redeploy usage, put a small host-app backend or CloudFront signer in front of the manifest so the URL can be refreshed without shipping a new host bundle.
+
+The GitHub Actions workflow `Deploy Feetbag Runtime To AWS` uses the same script and expects `AWS_DEPLOY_ROLE_ARN` to be configured as a repository secret.
 
 ## CSP
 
-Host apps using the live loader must allow:
+Host apps using the live loader must allow the chosen runtime origin:
 
-- `connect-src https://applauselab.github.io` for the manifest request.
-- `script-src https://applauselab.github.io` for the browser ESM runtime import.
+- `connect-src` for the manifest and runtime fetches.
+- `script-src` for direct browser ESM imports.
+- `script-src blob:` when using `runtimeLoadMode: "fetch"`.
 - `blob:` where the app already restricts media or download URLs, because Feetbag previews and exports local blobs.

@@ -40,7 +40,7 @@ feedbackWidget.unmount();
 By default the loader reads:
 
 ```text
-https://applauselab.github.io/feetbag/channels/staging.json
+https://feetbag-runtime.applauselab.dev/channels/staging.json
 ```
 
 You can pin a custom channel manifest or runtime URL per host app:
@@ -49,7 +49,7 @@ You can pin a custom channel manifest or runtime URL per host app:
 mountFeedbackWidget({
   projectKey: "guardiola",
   environment: "staging",
-  manifestUrl: "https://applauselab.github.io/feetbag/channels/staging.json",
+  manifestUrl: "https://feetbag-runtime.applauselab.dev/channels/staging.json",
 });
 ```
 
@@ -57,7 +57,20 @@ mountFeedbackWidget({
 mountFeedbackWidget({
   projectKey: "guardiola",
   environment: "staging",
-  runtimeUrl: "https://applauselab.github.io/feetbag/releases/<git-sha>/index.js",
+  runtimeUrl: "https://feetbag-runtime.applauselab.dev/releases/<git-sha>/index.js",
+});
+```
+
+For private AWS hosting, pass a signed or app-proxied `manifestUrl`. If the runtime endpoint requires headers, use fetch mode:
+
+```ts
+mountFeedbackWidget({
+  projectKey: "guardiola",
+  environment: "staging",
+  manifestUrl: "/internal/feetbag/manifest",
+  manifestRequestInit: { credentials: "include" },
+  runtimeLoadMode: "fetch",
+  runtimeRequestInit: { credentials: "include" },
 });
 ```
 
@@ -75,8 +88,9 @@ const feedbackWidget = mountFeedbackWidget({ projectKey: "guardiola", environmen
 
 Apps using live updates must allow the hosted runtime origin:
 
-- `connect-src https://applauselab.github.io` for the manifest request.
-- `script-src https://applauselab.github.io` for the ESM runtime import.
+- `connect-src https://feetbag-runtime.applauselab.dev` for the manifest request.
+- `script-src https://feetbag-runtime.applauselab.dev` for direct ESM runtime imports.
+- `script-src blob:` when using `runtimeLoadMode: "fetch"`.
 - `blob:` if the app restricts media or download URLs.
 
 ### React/Vite
@@ -144,7 +158,7 @@ Browsers do not allow silent screenshots from arbitrary pages. Screenshot captur
 - `bun run typecheck` runs TypeScript without emitting files.
 - `bun run build` writes the live loader, pinned runtime, and declaration files to `dist/`.
 - `bun publish` publishes to GitHub Packages when authenticated with a token that can write packages.
-- `docs/HOSTED-RUNTIME.md` describes the GitHub Pages runtime deployment.
+- `docs/HOSTED-RUNTIME.md` describes the AWS runtime deployment.
 
 ## Planning
 

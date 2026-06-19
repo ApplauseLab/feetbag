@@ -8,7 +8,7 @@ Prepare `@applauselab/feetbag` to be consumed from GitHub Packages by any Applau
 | --- | --- | --- |
 | Package registry | Publish `@applauselab/feetbag` to GitHub Packages under `https://npm.pkg.github.com`. | GitHub Packages expects the npm scope to match the GitHub owner namespace. The remote is `ApplauseLab/feetbag`, so the package scope is `@applauselab`. |
 | Public interface | Keep `mountFeedbackWidget(config)` as the package-root entrypoint, implemented by a tiny live loader. | Host apps still learn one function, but the implementation can move behind a hosted runtime manifest. |
-| Hosted runtime | Deploy browser ESM runtime assets to GitHub Pages and update channel manifests on demand. | Static hosting is enough for the widget runtime, avoids server infrastructure, and supports rollbacks by repointing a manifest. |
+| Hosted runtime | Deploy browser ESM runtime assets to private S3 and update channel manifests on demand. | AWS matches the existing ApplauseLab infrastructure, keeps the bucket private, and supports rollbacks by repointing a manifest. |
 | Pinned fallback | Export the bundled widget at `@applauselab/feetbag/runtime`. | Sensitive hosts can pin runtime behavior and avoid CSP/runtime-loading risk. |
 | Module format | Ship ESM only from `dist/index.js` and `dist/runtime/index.js`. | The repo already uses ESM and modern browser APIs. Adding CommonJS would create a compatibility surface that no current consumer needs. |
 | Type declarations | Emit `.d.ts` declarations into `dist/`. | Consumers need typed config and payload contracts without importing TypeScript source. |
@@ -36,11 +36,11 @@ dist/index.js loader
   |
   | fetch channels/staging.json
   v
-https://applauselab.github.io/feetbag/channels/staging.json
+https://feetbag-runtime.applauselab.dev/channels/staging.json
   |
   | import runtimeUrl
   v
-https://applauselab.github.io/feetbag/releases/<git-sha>/index.js
+https://feetbag-runtime.applauselab.dev/releases/<git-sha>/index.js
 ```
 
 The package should be consumable without a backend, auth, or global CSS import. CSS remains self-contained through the existing injected style block. Hosts that cannot allow remote ESM imports can import `@applauselab/feetbag/runtime` instead.
@@ -72,13 +72,13 @@ Goal: explain installation and use across common host apps.
 - Add Vite/React, Next client component, and plain TypeScript usage notes.
 - Keep local-only privacy guarantees visible.
 
-### D. Hosted Runtime Deployment
+### D. AWS Hosted Runtime Deployment
 
 Goal: make runtime updates possible without host app redeploys.
 
-- Add a GitHub Pages workflow that publishes runtime assets.
+- Add an AWS deploy script and workflow that publish runtime assets to private S3.
 - Write a channel manifest containing the current runtime URL.
-- Document CSP requirements and rollback behavior.
+- Document CSP, signed URL/proxy requirements, and rollback behavior.
 
 ## Tests
 
@@ -108,7 +108,8 @@ Goal: make runtime updates possible without host app redeploys.
 - `README.md`
 - `plans/phase-FW2-package-readiness.md`
 - `src/loader.ts`
-- `.github/workflows/deploy-runtime.yml`
+- `.github/workflows/deploy-runtime-aws.yml`
+- `scripts/deploy-runtime-aws.sh`
 - `docs/HOSTED-RUNTIME.md`
 
 ## Slice Gate
@@ -117,6 +118,6 @@ Goal: make runtime updates possible without host app redeploys.
 2. The pinned runtime builds to `dist/runtime/index.js` and is exported as `@applauselab/feetbag/runtime`.
 3. The package metadata points consumers at `dist/`, not `src/`.
 4. GitHub Packages registry configuration is present without secrets.
-5. GitHub Pages deployment can publish a runtime release and channel manifest.
+5. AWS deployment can publish a runtime release and channel manifest.
 6. Existing widget and loader tests plus typecheck pass.
 7. The README tells another app how to install and mount the widget in live or pinned mode.

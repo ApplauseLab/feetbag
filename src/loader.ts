@@ -15,7 +15,10 @@ export type {
 export interface LiveFeedbackWidgetConfig extends FeedbackWidgetConfig {
   readonly channel?: string;
   readonly manifestUrl?: string;
+  readonly manifestRequestInit?: RequestInit;
   readonly runtimeUrl?: string;
+  readonly runtimeRequestInit?: RequestInit;
+  readonly runtimeLoadMode?: "import" | "fetch";
   readonly loadTimeoutMs?: number;
   readonly onLoadError?: (error: unknown) => void;
 }
@@ -30,7 +33,7 @@ interface FeetbagRuntimeModule {
 }
 
 const defaultChannel = "staging";
-const defaultManifestBaseUrl = "https://applauselab.github.io/feetbag/channels";
+const defaultManifestBaseUrl = "https://feetbag-runtime.applauselab.dev/channels";
 
 export function mountFeedbackWidget(config: LiveFeedbackWidgetConfig): MountedFeedbackWidget {
   let disposed = false;
@@ -58,9 +61,18 @@ export function mountFeedbackWidget(config: LiveFeedbackWidgetConfig): MountedFe
 
 async function loadRuntime(config: LiveFeedbackWidgetConfig): Promise<FeetbagRuntimeModule> {
   const runtimeUrl = config.runtimeUrl ?? (await fetchManifest(config)).runtimeUrl;
-  const runtime = await import(/* @vite-ignore */ runtimeUrl) as Partial<FeetbagRuntimeModule>;
+  const importUrl = config.runtimeLoadMode === "fetch" ? await runtimeBlobUrl(runtimeUrl, config) : runtimeUrl;
+  const runtime = await import(/* @vite-ignore */ importUrl) as Partial<FeetbagRuntimeModule>;
   if (typeof runtime.mountFeedbackWidget !== "function") throw new Error(`Feetbag runtime is missing mountFeedbackWidget: ${runtimeUrl}`);
   return runtime as FeetbagRuntimeModule;
+}
+
+async function runtimeBlobUrl(runtimeUrl: string, config: LiveFeedbackWidgetConfig) {
+  if (typeof fetch !== "function") throw new Error("Feetbag runtime fetch requires fetch");
+  if (typeof URL === "undefined" || typeof URL.createObjectURL !== "function") throw new Error("Feetbag runtime fetch requires URL.createObjectURL");
+  const response = await fetch(runtimeUrl, config.runtimeRequestInit);
+  if (!response.ok) throw new Error(`Feetbag runtime request failed: ${response.status}`);
+  return URL.createObjectURL(new Blob([await response.text()], { type: "text/javascript" }));
 }
 
 async function fetchManifest(config: LiveFeedbackWidgetConfig): Promise<RuntimeManifest> {
@@ -74,6 +86,7 @@ async function fetchManifest(config: LiveFeedbackWidgetConfig): Promise<RuntimeM
     const response = await fetch(config.manifestUrl ?? defaultManifestUrl(config.channel), {
       cache: "no-store",
       signal: controller?.signal,
+      ...config.manifestRequestInit,
     });
     if (!response.ok) throw new Error(`Feetbag manifest request failed: ${response.status}`);
     const manifest = await response.json() as Partial<RuntimeManifest>;
