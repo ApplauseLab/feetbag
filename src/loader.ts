@@ -1,0 +1,89 @@
+import type { FeedbackWidgetConfig, MountedFeedbackWidget } from "./index";
+
+export type {
+  FeedbackElementComment,
+  FeedbackPageContext,
+  FeedbackPriority,
+  FeedbackReportPayload,
+  FeedbackScreenshotCapture,
+  FeedbackSelectedElement,
+  FeedbackType,
+  MountedFeedbackWidget,
+  ScreenshotAnnotation,
+} from "./index";
+
+export interface LiveFeedbackWidgetConfig extends FeedbackWidgetConfig {
+  readonly channel?: string;
+  readonly manifestUrl?: string;
+  readonly runtimeUrl?: string;
+  readonly loadTimeoutMs?: number;
+  readonly onLoadError?: (error: unknown) => void;
+}
+
+interface RuntimeManifest {
+  readonly version: string;
+  readonly runtimeUrl: string;
+}
+
+interface FeetbagRuntimeModule {
+  readonly mountFeedbackWidget: (config: FeedbackWidgetConfig) => MountedFeedbackWidget;
+}
+
+const defaultChannel = "staging";
+const defaultManifestBaseUrl = "https://applauselab.github.io/feetbag/channels";
+
+export function mountFeedbackWidget(config: LiveFeedbackWidgetConfig): MountedFeedbackWidget {
+  let disposed = false;
+  let mounted: MountedFeedbackWidget | null = null;
+
+  void loadRuntime(config)
+    .then((runtime) => {
+      if (disposed) return;
+      mounted = runtime.mountFeedbackWidget(config);
+      if (disposed) mounted.unmount();
+    })
+    .catch((error) => {
+      config.onLoadError?.(error);
+      if (typeof console !== "undefined") console.warn("Feetbag failed to load", error);
+    });
+
+  return {
+    unmount() {
+      disposed = true;
+      mounted?.unmount();
+      mounted = null;
+    },
+  };
+}
+
+async function loadRuntime(config: LiveFeedbackWidgetConfig): Promise<FeetbagRuntimeModule> {
+  const runtimeUrl = config.runtimeUrl ?? (await fetchManifest(config)).runtimeUrl;
+  const runtime = await import(/* @vite-ignore */ runtimeUrl) as Partial<FeetbagRuntimeModule>;
+  if (typeof runtime.mountFeedbackWidget !== "function") throw new Error(`Feetbag runtime is missing mountFeedbackWidget: ${runtimeUrl}`);
+  return runtime as FeetbagRuntimeModule;
+}
+
+async function fetchManifest(config: LiveFeedbackWidgetConfig): Promise<RuntimeManifest> {
+  if (typeof fetch !== "function") throw new Error("Feetbag live loading requires fetch");
+
+  const timeoutMs = config.loadTimeoutMs ?? 8000;
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  const timeout = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+
+  try {
+    const response = await fetch(config.manifestUrl ?? defaultManifestUrl(config.channel), {
+      cache: "no-store",
+      signal: controller?.signal,
+    });
+    if (!response.ok) throw new Error(`Feetbag manifest request failed: ${response.status}`);
+    const manifest = await response.json() as Partial<RuntimeManifest>;
+    if (!manifest.version || !manifest.runtimeUrl) throw new Error("Feetbag manifest is missing version or runtimeUrl");
+    return { version: manifest.version, runtimeUrl: manifest.runtimeUrl };
+  } finally {
+    if (timeout) clearTimeout(timeout);
+  }
+}
+
+function defaultManifestUrl(channel = defaultChannel) {
+  return `${defaultManifestBaseUrl}/${encodeURIComponent(channel)}.json`;
+}
