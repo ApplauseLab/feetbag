@@ -40,7 +40,7 @@ feedbackWidget.unmount();
 By default the loader reads:
 
 ```text
-https://feetbag-runtime.applauselab.dev/channels/staging.json
+https://yes6jdo7psprcjve4b4vhpwmgi0hgquo.lambda-url.eu-central-1.on.aws/channels/staging.json
 ```
 
 You can pin a custom channel manifest or runtime URL per host app:
@@ -49,7 +49,7 @@ You can pin a custom channel manifest or runtime URL per host app:
 mountFeedbackWidget({
   projectKey: "guardiola",
   environment: "staging",
-  manifestUrl: "https://feetbag-runtime.applauselab.dev/channels/staging.json",
+  manifestUrl: "https://yes6jdo7psprcjve4b4vhpwmgi0hgquo.lambda-url.eu-central-1.on.aws/channels/staging.json",
 });
 ```
 
@@ -57,7 +57,7 @@ mountFeedbackWidget({
 mountFeedbackWidget({
   projectKey: "guardiola",
   environment: "staging",
-  runtimeUrl: "https://feetbag-runtime.applauselab.dev/releases/<git-sha>/index.js",
+  runtimeUrl: "https://yes6jdo7psprcjve4b4vhpwmgi0hgquo.lambda-url.eu-central-1.on.aws/releases/<git-sha>/index.js",
 });
 ```
 
@@ -88,8 +88,8 @@ const feedbackWidget = mountFeedbackWidget({ projectKey: "guardiola", environmen
 
 Apps using live updates must allow the hosted runtime origin:
 
-- `connect-src https://feetbag-runtime.applauselab.dev` for the manifest request.
-- `script-src https://feetbag-runtime.applauselab.dev` for direct ESM runtime imports.
+- `connect-src https://yes6jdo7psprcjve4b4vhpwmgi0hgquo.lambda-url.eu-central-1.on.aws` for the manifest request.
+- `script-src https://yes6jdo7psprcjve4b4vhpwmgi0hgquo.lambda-url.eu-central-1.on.aws` for direct ESM runtime imports.
 - `script-src blob:` when using `runtimeLoadMode: "fetch"`.
 - `blob:` if the app restricts media or download URLs.
 

@@ -10,7 +10,7 @@ Feetbag supports two integration modes:
 The loader defaults to:
 
 ```text
-https://feetbag-runtime.applauselab.dev/channels/staging.json
+https://yes6jdo7psprcjve4b4vhpwmgi0hgquo.lambda-url.eu-central-1.on.aws/channels/staging.json
 ```
 
 For private AWS hosting, most host apps should pass a signed or app-proxied `manifestUrl`. The manifest points at an immutable runtime bundle:
@@ -19,7 +19,7 @@ For private AWS hosting, most host apps should pass a signed or app-proxied `man
 {
   "channel": "staging",
   "version": "<git-sha>",
-  "runtimeUrl": "https://feetbag-runtime.applauselab.dev/releases/<git-sha>/index.js"
+  "runtimeUrl": "https://yes6jdo7psprcjve4b4vhpwmgi0hgquo.lambda-url.eu-central-1.on.aws/releases/<git-sha>/index.js"
 }
 ```
 
@@ -29,7 +29,8 @@ Updating `channels/staging.json` rolls every live-loader host app forward on the
 
 The runtime bucket is private. Browser access should happen through one of:
 
-- CloudFront signed URLs in `manifestUrl` and `runtimeUrl`.
+- The deployed Lambda Function URL proxy, which reads the private S3 bucket.
+- CloudFront signed URLs in `manifestUrl` and `runtimeUrl` if a custom domain is added later.
 - A host app backend endpoint that returns a signed manifest.
 - A CloudFront or API Gateway layer that checks auth and returns the manifest/runtime.
 
@@ -63,6 +64,21 @@ AWS_PROFILE=xheal-staging PRESIGN_RUNTIME_URL=true ./scripts/deploy-runtime-aws.
 The script prints a signed manifest URL. Host apps can pass that URL as `manifestUrl`. This is private and browser-usable, but it expires. For stable no-redeploy usage, put a small host-app backend or CloudFront signer in front of the manifest so the URL can be refreshed without shipping a new host bundle.
 
 The GitHub Actions workflow `Deploy Feetbag Runtime To AWS` uses the same script and expects `AWS_DEPLOY_ROLE_ARN` to be configured as a repository secret.
+
+## Durable Proxy
+
+The deployed proxy URL is:
+
+```text
+https://yes6jdo7psprcjve4b4vhpwmgi0hgquo.lambda-url.eu-central-1.on.aws/
+```
+
+It serves:
+
+- `/channels/staging.json`
+- `/releases/<version>/index.js`
+
+The S3 bucket stays private. The proxy can optionally be redeployed with `FEETBAG_ACCESS_TOKEN` and `FEETBAG_ALLOWED_ORIGINS` to gate access.
 
 ## CSP
 

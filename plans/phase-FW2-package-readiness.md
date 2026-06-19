@@ -36,11 +36,11 @@ dist/index.js loader
   |
   | fetch channels/staging.json
   v
-https://feetbag-runtime.applauselab.dev/channels/staging.json
+https://yes6jdo7psprcjve4b4vhpwmgi0hgquo.lambda-url.eu-central-1.on.aws/channels/staging.json
   |
   | import runtimeUrl
   v
-https://feetbag-runtime.applauselab.dev/releases/<git-sha>/index.js
+https://yes6jdo7psprcjve4b4vhpwmgi0hgquo.lambda-url.eu-central-1.on.aws/releases/<git-sha>/index.js
 ```
 
 The package should be consumable without a backend, auth, or global CSS import. CSS remains self-contained through the existing injected style block. Hosts that cannot allow remote ESM imports can import `@applauselab/feetbag/runtime` instead.

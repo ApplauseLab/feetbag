@@ -33,7 +33,7 @@ interface FeetbagRuntimeModule {
 }
 
 const defaultChannel = "staging";
-const defaultManifestBaseUrl = "https://feetbag-runtime.applauselab.dev/channels";
+const defaultManifestBaseUrl = "https://yes6jdo7psprcjve4b4vhpwmgi0hgquo.lambda-url.eu-central-1.on.aws/channels";
 
 export function mountFeedbackWidget(config: LiveFeedbackWidgetConfig): MountedFeedbackWidget {
   let disposed = false;
