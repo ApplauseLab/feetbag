@@ -1,4 +1,5 @@
 import { gsap } from "gsap";
+import { FeedbackDraftConflictError, openFeedbackDraft, type FeedbackDraftStore } from "./draft-store";
 
 export type FeedbackType = "bug" | "ux_feedback" | "feature_request" | "question";
 export type FeedbackPriority = "high" | "medium" | "low";
@@ -28,6 +29,7 @@ export interface FeedbackSelectedElement {
 export interface FeedbackElementComment {
   readonly element: FeedbackSelectedElement;
   readonly comments: string[];
+  readonly page: FeedbackPageContext;
 }
 
 export interface FeedbackPageContext {
@@ -94,6 +96,12 @@ export interface FeedbackReportPayload {
     readonly contentType: string;
     readonly sizeBytes: number;
     readonly durationMs: number;
+    readonly audioSources?: Array<"microphone" | "display">;
+    readonly microphoneCaptured?: boolean;
+    readonly displayAudioCaptured?: boolean;
+    readonly mimeType?: string;
+    readonly startedPage: FeedbackPageContext;
+    readonly endedPage: FeedbackPageContext;
   };
   readonly recordings: Array<{
     readonly kind: "video";
@@ -102,6 +110,12 @@ export interface FeedbackReportPayload {
     readonly sizeBytes: number;
     readonly durationMs: number;
     readonly createdAt: string;
+    readonly audioSources?: Array<"microphone" | "display">;
+    readonly microphoneCaptured?: boolean;
+    readonly displayAudioCaptured?: boolean;
+    readonly mimeType?: string;
+    readonly startedPage: FeedbackPageContext;
+    readonly endedPage: FeedbackPageContext;
   }>;
   readonly screenshot: null | {
     readonly kind: "image";
@@ -117,6 +131,7 @@ export interface FeedbackReportPayload {
     readonly annotationsCount: number;
     readonly annotations: ScreenshotAnnotation[];
     readonly notes: string[];
+    readonly page: FeedbackPageContext;
   };
   readonly screenshots: Array<{
     readonly kind: "image";
@@ -132,9 +147,37 @@ export interface FeedbackReportPayload {
     readonly annotationsCount: number;
     readonly annotations: ScreenshotAnnotation[];
     readonly notes: string[];
+    readonly page: FeedbackPageContext;
   }>;
   readonly createdAt: string;
 }
+
+type FeedbackDisplayMediaOptions = DisplayMediaStreamOptions & {
+  readonly preferCurrentTab?: boolean;
+  readonly selfBrowserSurface?: "include" | "exclude";
+  readonly surfaceSwitching?: "include" | "exclude";
+};
+
+const SCREENSHOT_CAPTURE_OPTIONS: FeedbackDisplayMediaOptions = {
+  video: { displaySurface: "browser" },
+  audio: false,
+  preferCurrentTab: true,
+  selfBrowserSurface: "include",
+  surfaceSwitching: "exclude",
+};
+
+const RECORDING_CAPTURE_OPTIONS: FeedbackDisplayMediaOptions = {
+  video: { displaySurface: "window" },
+  audio: true,
+  preferCurrentTab: false,
+  selfBrowserSurface: "exclude",
+  surfaceSwitching: "exclude",
+};
+
+const screenshotCaptureOwners = new Set<object>();
+let sharedScreenCaptureStream: MediaStream | null = null;
+let pendingScreenCapture: Promise<MediaStream> | null = null;
+const SCREENSHOT_FRAME_TIMEOUT_MS = 1_000;
 
 export interface MountedFeedbackWidget {
   readonly unmount: () => void;
@@ -147,6 +190,66 @@ interface RecordingState {
   readonly contentType: string;
   readonly durationMs: number;
   readonly createdAt: string;
+  readonly extension: string;
+  readonly mimeType: string;
+  readonly audioSources: Array<"microphone" | "display">;
+  readonly microphoneCaptured: boolean;
+  readonly displayAudioCaptured: boolean;
+  readonly startedPage: FeedbackPageContext;
+  readonly endedPage: FeedbackPageContext;
+}
+
+interface RecordingSession {
+  readonly id: string;
+  readonly displayStream: MediaStream;
+  readonly microphoneStream: MediaStream | null;
+  readonly generatedStream: MediaStream | null;
+  readonly mixedStream: MediaStream | null;
+  readonly outputStream: MediaStream;
+  readonly overlay: RecordingAnnotationOverlay | null;
+  readonly video: HTMLVideoElement | null;
+  readonly recorder: MediaRecorder;
+  readonly chunks: Blob[];
+  readonly startedAt: number;
+  readonly audioSources: Array<"microphone" | "display">;
+  readonly microphoneCaptured: boolean;
+  readonly displayAudioCaptured: boolean;
+  readonly microphoneGain: GainNode | null;
+  readonly audioContext: AudioContext | null;
+  readonly audioNodes: AudioNode[];
+  readonly stopOutput: () => void;
+  readonly startedPage: FeedbackPageContext;
+  endedAt: number | null;
+  endedPage: FeedbackPageContext | null;
+  stopRequested: boolean;
+  finalized: boolean;
+  cleaned: boolean;
+  failed: boolean;
+}
+
+interface RecordingAnnotationOverlay {
+  readonly width: number;
+  readonly height: number;
+  readonly remove: () => void;
+  readonly updateElapsed: (durationMs: number) => void;
+}
+
+interface RecordingOutput {
+  readonly stream: MediaStream;
+  readonly generatedStream: MediaStream | null;
+  readonly mixedStream: MediaStream | null;
+  readonly video: HTMLVideoElement | null;
+  readonly stop: () => void;
+  readonly audioContext: AudioContext | null;
+  readonly audioNodes: AudioNode[];
+  readonly microphoneGain: GainNode | null;
+  readonly audioSources: Array<"microphone" | "display">;
+}
+
+interface InlineTextEditor {
+  readonly element: HTMLTextAreaElement;
+  readonly reposition: () => void;
+  readonly destroy: () => void;
 }
 
 interface ScreenshotState {
@@ -163,6 +266,19 @@ interface ScreenshotState {
   readonly selectionRect?: ViewportSelectionRect;
   annotations: ScreenshotAnnotation[];
   readonly notes: string[];
+  readonly page: FeedbackPageContext;
+}
+
+interface PersistedRecordingState extends Omit<RecordingState, "url"> {}
+
+interface PersistedScreenshotState extends Omit<ScreenshotState, "url" | "originalUrl" | "dataUrl"> {}
+
+interface FeedbackDraft {
+  readonly elementComments: FeedbackElementComment[];
+  readonly recordings: PersistedRecordingState[];
+  readonly screenshots: PersistedScreenshotState[];
+  readonly activeRecordingId: string | null;
+  readonly activeScreenshotId: string | null;
 }
 
 export type ScreenshotAnnotation =
@@ -172,9 +288,18 @@ export type ScreenshotAnnotation =
   | { readonly id: string; readonly kind: "arrow"; readonly x: number; readonly y: number; readonly width: number; readonly height: number }
   | { readonly id: string; readonly kind: "text"; readonly x: number; readonly y: number; readonly text: string; readonly width: number; readonly height: number; readonly fontSize: number };
 
+type ResizeHandle = "nw" | "ne" | "se" | "sw";
+
+const TEXT_BASE_FONT_SIZE = 18;
+
 interface ZipFileEntry {
   readonly path: string;
   readonly blob: Blob;
+}
+
+interface FeedbackExportSnapshot {
+  readonly payload: FeedbackReportPayload;
+  readonly files: ZipFileEntry[];
 }
 
 interface ElementPickerOptions {
@@ -192,10 +317,13 @@ const styles = `
 .afw-form{display:grid;gap:14px;padding:18px}.afw-row{display:grid;grid-template-columns:1fr 1fr;gap:12px}.afw-field{display:grid;gap:6px}.afw-field label{font-size:13px;font-weight:700}.afw-field input,.afw-field textarea,.afw-field select{width:100%;border:1px solid #d4d4d4;border-radius:10px;background:white;padding:10px 11px;color:#171717;font:inherit}.afw-field textarea{min-height:88px;resize:vertical}.afw-actions{display:flex;flex-wrap:wrap;gap:8px}.afw-primary-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.afw-primary-actions .afw-button{display:flex;align-items:center;justify-content:center;min-width:0;min-height:40px;padding:9px 6px;font-size:12px;line-height:1.15;text-align:center;white-space:normal;box-shadow:none}.afw-box{border:1px dashed #d4d4d4;border-radius:14px;background:#fafafa;padding:12px;color:#525252}.afw-comments{display:grid;gap:8px}.afw-comment{display:grid;gap:10px;border:1px solid #e5e5e5;border-radius:12px;padding:10px}.afw-comment-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}.afw-comment-title{display:grid;gap:2px;min-width:0}.afw-comment-actions{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}.afw-comment-actions .afw-button{padding:6px 9px;font-size:12px}.afw-comment-row{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;border-top:1px solid #eee;padding-top:8px}.afw-comment-row:first-of-type{border-top:0;padding-top:0}.afw-comment-item{display:grid;gap:6px;border-top:1px solid #eee;padding-top:8px}.afw-comment-item:first-of-type{border-top:0;padding-top:0}.afw-comment-text{min-width:0;white-space:pre-wrap;color:#171717}.afw-small{font-size:12px;color:#737373}.afw-route{overflow-wrap:anywhere;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}.afw-video{width:100%;border-radius:14px;background:black}.afw-screenshot-wrap{position:relative;overflow:hidden;border:1px solid #d4d4d4;border-radius:14px;background:#111}.afw-screenshot{display:block;width:100%;height:auto}.afw-annotation{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}.afw-picker-help{margin-bottom:12px;border:1px solid #e5e5e5;border-radius:999px;background:white;padding:10px 14px;box-shadow:0 12px 28px rgba(0,0,0,.18)}
 .afw-selection-overlay{position:fixed;inset:0;z-index:2147483646;display:grid;place-items:center;cursor:crosshair;background:rgba(0,0,0,.72)}.afw-selection-help{position:fixed;left:50%;top:18px;transform:translateX(-50%);border-radius:999px;background:white;padding:10px 14px;color:#171717;font-weight:700;box-shadow:0 12px 28px rgba(0,0,0,.22)}.afw-selection-image{display:block;max-width:94vw;max-height:88vh;border:1px solid rgba(255,255,255,.5);box-shadow:0 24px 60px rgba(0,0,0,.35);user-select:none}.afw-selection-box{position:fixed;border:2px solid #2563eb;background:rgba(37,99,235,.14);box-shadow:0 0 0 9999px rgba(0,0,0,.24)}
 .afw-page-annotation{position:fixed;inset:0;z-index:2147483646;display:grid;place-items:center;background:rgba(15,23,42,.72);outline:3px solid #10b981;cursor:crosshair}.afw-page-annotation-stage{position:relative;max-width:94vw;max-height:88vh;box-shadow:0 24px 60px rgba(0,0,0,.35)}.afw-page-annotation-image{display:block;max-width:94vw;max-height:88vh;user-select:none}.afw-page-annotation-canvas{position:absolute;left:0;top:0;touch-action:none}.afw-page-annotation-toolbar{position:fixed;left:50%;top:14px;z-index:2147483647;display:flex;gap:6px;align-items:center;transform:translateX(-50%);border-radius:999px;background:white;padding:8px;box-shadow:0 12px 28px rgba(0,0,0,.22)}.afw-page-annotation-toolbar .afw-button{padding:7px 10px;font-size:12px;box-shadow:none}.afw-page-annotation-save{background:#10b981;color:white}.afw-page-annotation-cancel{position:fixed;right:16px;top:14px;z-index:2147483647}
-.afw-icon-text{display:inline-flex;align-items:center;gap:7px}.afw-icon-text .afw-action-icon{width:17px;height:17px}.afw-screenshot-tabs{display:flex;gap:8px;align-items:center;overflow:hidden}.afw-screenshot-tab{width:44px;height:44px;padding:0!important;border-radius:16px!important}.afw-screenshot-more{opacity:.72}.afw-glass{border:1px solid rgba(255,255,255,.48);background:rgba(255,255,255,.62);backdrop-filter:blur(18px);box-shadow:0 18px 48px rgba(0,0,0,.14)}.afw-capture-choice{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.afw-capture-choice .afw-button{display:grid;place-items:center;gap:7px;min-height:82px;border-radius:20px}.afw-capture-choice .afw-action-icon{width:30px;height:30px}.afw-page-annotation-toolbar .afw-action-icon{width:18px;height:18px}.afw-page-annotation-toolbar .afw-icon-button{padding:8px 10px}
-.afw-action-copy{display:grid;gap:8px;place-items:center;text-align:center}.afw-action-copy-label{font-size:12px;line-height:1.1;text-transform:uppercase;letter-spacing:.08em}.afw-primary-actions .afw-icon-button{min-height:76px;border-radius:26px!important}.afw-screenshot-tabs .afw-screenshot-tab{display:grid;place-items:center;border:1px solid #d4d4d4!important;background:#fff!important;color:#171717!important;box-shadow:none!important}.afw-screenshot-tabs .afw-screenshot-tab:not(.secondary){border-color:#171717!important;box-shadow:inset 0 0 0 1px #171717!important}.afw-screenshot-tabs .afw-action-icon{width:20px;height:20px}
+.afw-recording-annotation{position:fixed;inset:0;z-index:2147483647;cursor:crosshair;pointer-events:none}.afw-recording-annotation-canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;pointer-events:none}.afw-recording-annotation-toolbar{position:fixed;left:50%;bottom:18px;z-index:2147483647;display:flex;flex-wrap:wrap;justify-content:center;box-sizing:border-box;gap:6px;align-items:center;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow:auto;transform:translateX(-50%);border-radius:24px;background:white;padding:8px;box-shadow:0 12px 28px rgba(0,0,0,.22);pointer-events:auto}.afw-recording-annotation-toolbar .afw-button{padding:7px 10px;font-size:12px;box-shadow:none}.afw-recording-toolbar-handle{border:0;border-radius:999px;background:#f5f5f5;color:#525252;cursor:grab;font:inherit;font-weight:800;padding:7px 10px;touch-action:none}.afw-recording-toolbar-handle:active{cursor:grabbing}.afw-recording-stop{background:#dc2626;color:white}
+.afw-inline-text-editor{position:absolute;z-index:2;box-sizing:border-box;min-width:48px;min-height:30px;overflow:hidden;resize:none;border:2px solid #ef4444;border-radius:8px;background:rgba(255,255,255,.94);padding:3px 6px;color:#111827;font-family:Inter,ui-sans-serif,system-ui,sans-serif;font-weight:700;line-height:1.2;outline:none;pointer-events:auto;white-space:pre}
+.afw-icon-text{display:inline-flex;align-items:center;gap:7px}.afw-icon-text .afw-action-icon{width:17px;height:17px}.afw-screenshot-tabs{display:flex;gap:8px;align-items:center;overflow:hidden}.afw-screenshot-tab{width:44px;height:44px;padding:2px!important;border-radius:16px!important;overflow:hidden}.afw-screenshot-thumb{display:block;width:100%;height:100%;border-radius:13px;object-fit:cover;background:#111}.afw-screenshot-more{opacity:.72}.afw-glass{border:1px solid rgba(255,255,255,.48);background:rgba(255,255,255,.62);backdrop-filter:blur(18px);box-shadow:0 18px 48px rgba(0,0,0,.14)}.afw-capture-choice{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.afw-capture-choice .afw-button{display:grid;place-items:center;gap:7px;min-height:82px;border-radius:20px}.afw-capture-choice .afw-action-icon{width:30px;height:30px}.afw-page-annotation-toolbar .afw-action-icon{width:18px;height:18px}.afw-page-annotation-toolbar .afw-icon-button{padding:8px 10px}
+.afw-action-copy{display:grid;gap:8px;place-items:center;text-align:center}.afw-action-copy-label{font-size:12px;line-height:1.1;text-transform:uppercase;letter-spacing:.08em}.afw-primary-actions .afw-icon-button{min-height:76px;border-radius:26px!important}.afw-screenshot-tabs .afw-screenshot-tab{display:grid;place-items:center;border:1px solid #d4d4d4!important;background:#fff!important;color:#171717!important;box-shadow:none!important}.afw-screenshot-tabs .afw-screenshot-tab:not(.secondary){border-color:#171717!important;box-shadow:inset 0 0 0 1px #171717!important}.afw-screenshot-tabs .afw-action-icon{width:20px;height:20px}.afw-recording-thumb{display:block;width:100%;height:100%;border-radius:13px;object-fit:cover;background:#111}
 .afw-screenshot-wrap{display:grid;place-items:center;height:220px;max-height:30vh;background:#111}.afw-screenshot{width:100%;height:100%;object-fit:contain}
-@media (max-width:520px){.afw-root{right:12px;bottom:12px}.afw-row{grid-template-columns:1fr}.afw-panel{width:calc(100vw - 24px)}}
+.afw-recording-notice{display:grid;gap:9px}.afw-recording-status{display:flex;gap:8px;align-items:center;white-space:nowrap}.afw-recording-error{border-color:#fecaca;background:#fef2f2;color:#991b1b}.afw-recording-timer{font-variant-numeric:tabular-nums;font-weight:800}
+@media (max-width:520px){.afw-root{right:12px;bottom:12px}.afw-row{grid-template-columns:1fr}.afw-panel{width:calc(100vw - 24px)}.afw-recording-annotation-toolbar{width:calc(100vw - 16px);bottom:calc(8px + env(safe-area-inset-bottom));max-height:calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom))}.afw-recording-annotation-toolbar .afw-button,.afw-recording-toolbar-handle{min-width:44px;min-height:44px}}
 `;
 
 export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedbackWidget {
@@ -207,24 +335,43 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     environment: config.environment ?? inferEnvironment(),
     reviewSessionId: config.reviewSessionId ?? params.get("feedbackSession"),
     release: config.release ?? params.get("release"),
-    triggerLabel: config.triggerLabel ?? "Send feedback",
+    triggerLabel: config.triggerLabel ?? "Feetbag",
   };
 
   let open = false;
   let selecting = false;
   let selectedElement: FeedbackSelectedElement | null = null;
+  let selectedElementPage: FeedbackPageContext | null = null;
   let elementComments: FeedbackElementComment[] = [];
   let recording = false;
+  let recordingPrompt = false;
+  let recordingStarting = false;
+  let recordingError: string | null = null;
+  let screenshotError: string | null = null;
   let recordingStates: RecordingState[] = [];
   let screenshotStates: ScreenshotState[] = [];
+  let activeRecordingId: string | null = null;
   let activeScreenshotId: string | null = null;
-  let mediaRecorder: MediaRecorder | null = null;
+  let recordingSession: RecordingSession | null = null;
+  let recordingTimer: number | null = null;
+  let unmounted = false;
   let stopPicker: (() => void) | null = null;
-  let lastPayload: FeedbackReportPayload | null = null;
+  let cancelRecordingStartup: (() => void) | null = null;
+  let lastExportSnapshot: FeedbackExportSnapshot | null = null;
   let addingCommentIndex: number | null = null;
   let editingComment: { readonly elementIndex: number; readonly commentIndex: number } | null = null;
+  let screenshotNoteEditor: { readonly screenshotId: string; readonly noteIndex: number | null } | null = null;
   let replacingElementIndex: number | null = null;
   let showScreenshotChoices = false;
+  let clearConfirmation = false;
+  let draftHydrating = true;
+  let draftChangedDuringHydration = false;
+  let persistenceError: string | null = null;
+  let draftStore: FeedbackDraftStore<FeedbackDraft> | null = null;
+  let draftReady: Promise<void> | null = null;
+  let panelOpenRendered = false;
+  const teardownController = new AbortController();
+  const screenshotCaptureOwner = {};
 
   const style = document.createElement("style");
   style.textContent = styles;
@@ -232,20 +379,27 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
 
   const root = document.createElement("div");
   root.className = "afw-root";
+  shieldWidgetEvents(root);
   document.body.appendChild(root);
 
   function render() {
+    const previousPanel = root.querySelector<HTMLElement>(".afw-panel");
+    const previousPanelScrollTop = previousPanel?.scrollTop ?? 0;
     root.replaceChildren();
     if (selecting) root.append(node("div", { className: "afw-picker-help", text: "Click an element to attach it." }));
     if (open) {
+      const shouldAnimate = !panelOpenRendered;
       const currentPanel = panel();
       root.append(currentPanel);
-      animateIn(currentPanel, { y: 14, scale: 0.98 });
+      if (shouldAnimate) animateIn(currentPanel, { y: 14, scale: 0.98 });
+      else currentPanel.scrollTop = previousPanelScrollTop;
     }
-    root.append(button(open ? "Close feedback" : resolved.triggerLabel, "afw-trigger", () => {
+    panelOpenRendered = open;
+    const trigger = button(open ? "Close Feetbag" : resolved.triggerLabel, "afw-trigger", () => {
       open = !open;
       render();
-    }));
+    });
+    root.append(trigger);
   }
 
   function panel() {
@@ -263,37 +417,92 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     );
     if (selectedElement) formElement.append(elementBox());
     if (showScreenshotChoices) formElement.append(screenshotChoiceBox());
+    if (screenshotError) formElement.append(node("div", { className: "afw-box afw-recording-error", text: screenshotError }));
+    if (recordingPrompt) formElement.append(recordingPermissionBox());
+    if (recordingError) formElement.append(node("div", { className: "afw-box afw-recording-error", text: recordingError }));
+    if (persistenceError) formElement.append(node("div", { className: "afw-box afw-recording-error", text: persistenceError }));
     if (elementComments.length > 0) formElement.append(commentsBox());
     if (screenshotStates.length > 0) formElement.append(screenshotBox());
     if (recordingStates.length > 0) formElement.append(recordingsBox());
-    if (lastPayload) formElement.append(button("Export last ZIP again", "afw-button secondary", () => void exportFeedbackZip(lastPayload!)));
+    if (lastExportSnapshot) formElement.append(button("Export last ZIP again", "afw-button secondary", () => void exportFeedbackZip(lastExportSnapshot!)));
     formElement.append(button("Export feedback", "afw-button", undefined, "submit"));
+    if (hasCommittedFeedback()) formElement.append(clearFeedbackControls());
     formElement.addEventListener("submit", (event) => {
       event.preventDefault();
       const payload = feedbackPayload();
-      lastPayload = payload;
+      lastExportSnapshot = feedbackExportSnapshot(payload);
       selectedElement = null;
-      void exportFeedbackZip(payload);
+      void exportFeedbackZip(lastExportSnapshot);
       render();
     });
     return formElement;
   }
 
+  function clearFeedbackControls() {
+    if (!clearConfirmation) {
+      return button("Clear feedback", "afw-button ghost", () => {
+        clearConfirmation = true;
+        render();
+      });
+    }
+    return node("div", { className: "afw-box afw-recording-error" }, [
+      node("strong", { text: "Clear all feedback?" }),
+      node("div", { text: "This permanently removes every comment, screenshot, and recording in this draft." }),
+      node("div", { className: "afw-actions" }, [
+        button("Clear all", "afw-button", () => void clearFeedback()),
+        button("Cancel", "afw-button ghost", () => {
+          clearConfirmation = false;
+          render();
+        }),
+      ]),
+    ]);
+  }
+
   function actions() {
+    const recordingBusy = recordingStarting || Boolean(recordingSession?.stopRequested);
+    const recordingAction = actionIconButton(
+      recording ? "Stop recording" : recordingBusy ? "Finishing recording" : "Add recording",
+      recording ? stopIcon() : recordingIcon(),
+      recording ? stopRecording : showRecordingPermission,
+    );
+    recordingAction.disabled = recordingBusy;
     return node("div", { className: "afw-primary-actions" }, [
       actionIconButton("Add element", cursorIcon(), () => startSelecting()),
       actionIconButton("Add screenshot", screenshotIcon(), () => {
         showScreenshotChoices = !showScreenshotChoices;
         render();
       }),
-      actionIconButton(recording ? "Stop recording" : "Add recording", recording ? stopIcon() : recordingIcon(), recording ? stopRecording : startRecording),
+      recordingAction,
+    ]);
+  }
+
+  function showRecordingPermission() {
+    if (recording || recordingStarting || recordingSession) return;
+    recordingError = null;
+    recordingPrompt = true;
+    render();
+  }
+
+  function recordingPermissionBox() {
+    return node("div", { className: "afw-box afw-recording-notice" }, [
+      node("strong", { text: "Before recording" }),
+      node("div", { text: "Feetbag will ask you to share a screen and use your microphone. Display audio is captured only when the browser and selected share surface provide it." }),
+      node("div", { className: "afw-actions" }, [
+        button(recordingStarting ? "Starting..." : "Share and record", "afw-button", () => void startRecording()),
+        button("Cancel", "afw-button ghost", () => {
+          if (recordingStarting) return;
+          recordingPrompt = false;
+          render();
+        }),
+      ]),
     ]);
   }
 
   function screenshotChoiceBox() {
     const box = node("div", { className: "afw-box afw-glass" }, [
+      node("div", { className: "afw-small", text: "Entire surface captures all of the surface you select, normally Current Tab; it does not guarantee a monitor-wide screenshot. Browser-controlled window or screen choices may include browser UI." }),
       node("div", { className: "afw-capture-choice" }, [
-        iconTextButton("Full", monitorIcon(), "afw-button secondary", () => void captureScreenshot("full"), "Full screenshot"),
+        iconTextButton("Entire surface", monitorIcon(), "afw-button secondary", () => void captureScreenshot("full"), "Entire selected surface"),
         iconTextButton("Area", selectionIcon(), "afw-button secondary", () => void captureScreenshot("selection"), "Selected area"),
         iconTextButton("Back", backIcon(), "afw-button ghost", () => {
           showScreenshotChoices = false;
@@ -335,12 +544,14 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
         button("Add comment", "afw-button secondary", () => {
           const value = comment.control.value.trim();
           if (!value) return;
-          elementComments = addCommentForElement(elementComments, element, value);
+          elementComments = addCommentForElement(elementComments, element, selectedElementPage ?? pageContext(), value);
           selectedElement = null;
-          render();
+          selectedElementPage = null;
+          commitFeedback();
         }),
         button("Cancel", "afw-button ghost", () => {
           selectedElement = null;
+          selectedElementPage = null;
           render();
         }),
       ]),
@@ -365,11 +576,10 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
             }),
             button("Change area", "afw-button ghost", () => startSelecting(index)),
             button("Remove area", "afw-button ghost", () => {
-              if (!confirmRemoval("Remove this commented area?")) return;
               elementComments = elementComments.filter((_, itemIndex) => itemIndex !== index);
               addingCommentIndex = null;
               editingComment = null;
-              render();
+              commitFeedback();
             }),
           ]),
         ]),
@@ -389,7 +599,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
           if (!value) return;
           elementComments = appendCommentAtIndex(elementComments, elementIndex, value);
           addingCommentIndex = null;
-          render();
+          commitFeedback();
         }),
         button("Cancel", "afw-button ghost", () => {
           addingCommentIndex = null;
@@ -411,10 +621,9 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
             render();
           }),
           button("Remove", "afw-button ghost", () => {
-            if (!confirmRemoval("Remove this comment?")) return;
             elementComments = removeElementComment(elementComments, elementIndex, commentIndex);
             editingComment = null;
-            render();
+            commitFeedback();
           }),
         ]),
       ]);
@@ -429,17 +638,16 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
           if (!value) return;
           elementComments = updateElementComment(elementComments, elementIndex, commentIndex, value);
           editingComment = null;
-          render();
+          commitFeedback();
         }),
         button("Cancel", "afw-button ghost", () => {
           editingComment = null;
           render();
         }),
         button("Remove", "afw-button ghost", () => {
-          if (!confirmRemoval("Remove this comment?")) return;
           elementComments = removeElementComment(elementComments, elementIndex, commentIndex);
           editingComment = null;
-          render();
+          commitFeedback();
         }),
       ]),
     ]);
@@ -458,18 +666,17 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
       node("strong", { text: `${screenshotStates.length} screenshot${screenshotStates.length === 1 ? "" : "s"}` }),
       screenshotTabs(stateForRender.id),
       node("strong", { text: "Screenshot" }),
-      node("div", { className: "afw-small", text: `${stateForRender.captureMode === "selection" ? "Selected area" : "Full screenshot"} · ${stateForRender.width}x${stateForRender.height}${stateForRender.annotations.length > 0 ? ` · ${stateForRender.annotations.length} annotation${stateForRender.annotations.length === 1 ? "" : "s"}` : " · no annotations"}` }),
+      node("div", { className: "afw-small", text: `${stateForRender.captureMode === "selection" ? "Selected area" : "Entire selected surface"} · ${stateForRender.width}x${stateForRender.height}${stateForRender.annotations.length > 0 ? ` · ${stateForRender.annotations.length} annotation${stateForRender.annotations.length === 1 ? "" : "s"}` : " · no annotations"}` }),
       node("div", { className: "afw-screenshot-wrap" }, [image]),
       screenshotNotesBox(stateForRender),
       node("div", { className: "afw-actions" }, [
         iconTextButton("Edit", editIcon(), "afw-button secondary", () => void editScreenshot(stateForRender), "Edit screenshot"),
         iconTextButton("Download", downloadIcon(), "afw-button secondary", downloadScreenshot, "Download screenshot"),
         iconTextButton("Remove", trashIcon(), "afw-button ghost", () => {
-          if (!confirmRemoval("Remove this screenshot and its notes?")) return;
           revokeScreenshot(stateForRender);
           screenshotStates = screenshotStates.filter((item) => item.id !== stateForRender.id);
           activeScreenshotId = screenshotStates[0]?.id ?? null;
-          render();
+          commitFeedback();
         }),
       ]),
     ]);
@@ -480,9 +687,11 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     const visible = screenshotStates.slice(0, maxVisible);
     return node("div", { className: "afw-screenshot-tabs" }, [
       ...visible.map((item, index) => {
-        const tab = iconButton(`Screenshot ${index + 1}`, screenshotIcon(), () => {
-          activeScreenshotId = item.id;
-          render();
+        const tab = screenshotThumbnailButton(item, `Screenshot ${index + 1}`, () => {
+          if (activeScreenshotId === item.id) return;
+           activeScreenshotId = item.id;
+           screenshotNoteEditor = null;
+           commitFeedback();
         });
         tab.className = item.id === activeId ? "afw-button afw-icon-button afw-screenshot-tab" : "afw-button secondary afw-icon-button afw-screenshot-tab";
         return tab;
@@ -495,15 +704,28 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     const more = iconButton(`${screenshotStates.length - maxVisible} more screenshots`, chevronIcon(), () => {
       const activeIndex = screenshotStates.findIndex((item) => item.id === activeId);
       const nextIndex = activeIndex >= maxVisible ? (activeIndex + 1) % screenshotStates.length : maxVisible;
-      const next = screenshotStates[nextIndex];
-      if (next) activeScreenshotId = next.id;
-      render();
+       const next = screenshotStates[nextIndex];
+       if (next) activeScreenshotId = next.id;
+       commitFeedback();
     });
     more.className = "afw-button secondary afw-icon-button afw-screenshot-tab afw-screenshot-more";
     return more;
   }
 
+  function screenshotThumbnailButton(state: ScreenshotState, label: string, onClick: () => void) {
+    const tab = button("", "afw-button secondary afw-icon-button afw-screenshot-tab", onClick);
+    const image = document.createElement("img");
+    image.className = "afw-screenshot-thumb";
+    image.alt = "";
+    image.src = state.url;
+    tab.setAttribute("aria-label", label);
+    tab.title = label;
+    tab.append(image, node("span", { className: "afw-sr-only", text: label }));
+    return tab;
+  }
+
   function screenshotNotesBox(state: ScreenshotState) {
+    const adding = screenshotNoteEditor?.screenshotId === state.id && screenshotNoteEditor.noteIndex === null;
     return node("div", { className: "afw-comment" }, [
       node("div", { className: "afw-comment-head" }, [
         node("div", { className: "afw-comment-title" }, [
@@ -512,40 +734,119 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
         ]),
         node("div", { className: "afw-comment-actions" }, [
           button("Add note", "afw-button secondary", () => {
-            const value = window.prompt("Screenshot note")?.trim();
-            if (!value) return;
-            updateScreenshotNotes(state.id, [...state.notes, value]);
+            screenshotNoteEditor = { screenshotId: state.id, noteIndex: null };
+            render();
           }),
         ]),
       ]),
-      ...state.notes.map((note, index) => node("div", { className: "afw-comment-row" }, [
-        node("div", { className: "afw-comment-text", text: note }),
-        node("div", { className: "afw-comment-actions" }, [
-          button("Edit", "afw-button ghost", () => {
-            const value = window.prompt("Screenshot note", note)?.trim();
-            if (!value) return;
-            updateScreenshotNotes(state.id, state.notes.map((item, itemIndex) => itemIndex === index ? value : item));
-          }),
-          button("Remove", "afw-button ghost", () => {
-            if (!confirmRemoval("Remove this screenshot note?")) return;
-            updateScreenshotNotes(state.id, state.notes.filter((_, itemIndex) => itemIndex !== index));
-          }),
-        ]),
-      ])),
+      ...(adding ? [screenshotNoteForm(state)] : []),
+      ...state.notes.map((note, index) => screenshotNoteRow(state, note, index)),
+    ]);
+  }
+
+  function screenshotNoteRow(state: ScreenshotState, note: string, index: number) {
+    const editing = screenshotNoteEditor?.screenshotId === state.id && screenshotNoteEditor.noteIndex === index;
+    if (editing) return screenshotNoteForm(state, index, note);
+    return node("div", { className: "afw-comment-row" }, [
+      node("div", { className: "afw-comment-text", text: note }),
+      node("div", { className: "afw-comment-actions" }, [
+        button("Edit", "afw-button ghost", () => {
+          screenshotNoteEditor = { screenshotId: state.id, noteIndex: index };
+          render();
+        }),
+        button("Remove", "afw-button ghost", () => {
+          screenshotNoteEditor = null;
+          updateScreenshotNotes(state.id, state.notes.filter((_, itemIndex) => itemIndex !== index));
+        }),
+      ]),
+    ]);
+  }
+
+  function screenshotNoteForm(state: ScreenshotState, noteIndex: number | null = null, value = "") {
+    const editor = textarea(`feedback-screenshot-note-${state.id}`, noteIndex === null ? "New screenshot note" : `Screenshot note ${noteIndex + 1}`, "Add context for this screenshot", false);
+    editor.control.value = value;
+    return node("div", { className: "afw-comment-item" }, [
+      editor.field,
+      node("div", { className: "afw-actions" }, [
+        button(noteIndex === null ? "Add" : "Save", "afw-button secondary", () => {
+          const note = editor.control.value.trim();
+          if (!note) return;
+          const notes = noteIndex === null ? [...state.notes, note] : state.notes.map((item, index) => index === noteIndex ? note : item);
+          screenshotNoteEditor = null;
+          updateScreenshotNotes(state.id, notes);
+        }),
+        button("Cancel", "afw-button ghost", () => {
+          screenshotNoteEditor = null;
+          render();
+        }),
+        ...(noteIndex === null ? [] : [button("Remove", "afw-button ghost", () => {
+          screenshotNoteEditor = null;
+          updateScreenshotNotes(state.id, state.notes.filter((_, index) => index !== noteIndex));
+        })]),
+      ]),
     ]);
   }
 
   function recordingsBox() {
+    const current = activeRecording();
+    if (!current) return node("div");
+    const index = recordingStates.findIndex((item) => item.id === current.id);
     return node("div", { className: "afw-comments" }, [
       node("strong", { text: `${recordingStates.length} recording${recordingStates.length === 1 ? "" : "s"}` }),
-      ...recordingStates.map((state, index) => recordingBox(state, index)),
+      recordingTabs(current.id),
+      recordingBox(current, index),
     ]);
+  }
+
+  function recordingTabs(activeId: string) {
+    const maxVisible = 5;
+    const visible = recordingStates.slice(0, maxVisible);
+    return node("div", { className: "afw-screenshot-tabs afw-recording-tabs" }, [
+      ...visible.map((item, index) => {
+        const tab = recordingThumbnailButton(item, `Recording ${index + 1}`, () => {
+          if (activeRecordingId === item.id) return;
+           activeRecordingId = item.id;
+           commitFeedback();
+        });
+        tab.className = item.id === activeId ? "afw-button afw-icon-button afw-screenshot-tab afw-recording-tab" : "afw-button secondary afw-icon-button afw-screenshot-tab afw-recording-tab";
+        return tab;
+      }),
+      ...(recordingStates.length > maxVisible ? [moreRecordingButton(activeId, maxVisible)] : []),
+    ]);
+  }
+
+  function moreRecordingButton(activeId: string, maxVisible: number) {
+    const more = iconButton(`${recordingStates.length - maxVisible} more recordings`, chevronIcon(), () => {
+      const activeIndex = recordingStates.findIndex((item) => item.id === activeId);
+      const nextIndex = activeIndex >= maxVisible ? (activeIndex + 1) % recordingStates.length : maxVisible;
+       const next = recordingStates[nextIndex];
+       if (next) activeRecordingId = next.id;
+       commitFeedback();
+    });
+    more.className = "afw-button secondary afw-icon-button afw-screenshot-tab afw-screenshot-more afw-recording-tab";
+    return more;
+  }
+
+  function recordingThumbnailButton(state: RecordingState, label: string, onClick: () => void) {
+    const tab = button("", "afw-button secondary afw-icon-button afw-screenshot-tab afw-recording-tab", onClick);
+    const video = document.createElement("video");
+    video.className = "afw-recording-thumb";
+    video.src = state.url;
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = "metadata";
+    tab.setAttribute("aria-label", label);
+    tab.title = label;
+    tab.append(video, node("span", { className: "afw-sr-only", text: label }));
+    return tab;
   }
 
   function recordingBox(state: RecordingState, index: number) {
     const video = document.createElement("video");
     video.className = "afw-video";
     video.controls = true;
+    video.muted = false;
+    video.playsInline = true;
     video.src = state.url;
     return node("div", { className: "afw-comment" }, [
       node("div", { className: "afw-comment-head" }, [
@@ -556,10 +857,10 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
         node("div", { className: "afw-comment-actions" }, [
           button("Download", "afw-button ghost", () => downloadRecording(state)),
           button("Remove", "afw-button ghost", () => {
-            if (!confirmRemoval("Remove this recording?")) return;
             revokeRecording(state);
             recordingStates = recordingStates.filter((item) => item.id !== state.id);
-            render();
+            activeRecordingId = recordingStates[0]?.id ?? null;
+            commitFeedback();
           }),
         ]),
       ]),
@@ -576,61 +877,196 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     stopPicker = startElementPicker({
       ignore: (target) => root.contains(target as Node),
       onPick: (metadata) => {
+        const replacedExisting = replacingElementIndex !== null;
         if (replacingElementIndex !== null) {
-          elementComments = elementComments.map((item, index) => index === replacingElementIndex ? { ...item, element: metadata } : item);
+          elementComments = elementComments.map((item, index) => index === replacingElementIndex ? { ...item, element: metadata, page: pageContext() } : item);
           replacingElementIndex = null;
           selectedElement = null;
+          selectedElementPage = null;
         } else {
-          selectedElement = elementComments.some((item) => sameElement(item.element, metadata)) ? null : metadata;
+          const selectedPage = pageContext();
+          selectedElement = elementComments.some((item) => samePage(item.page, selectedPage) && sameElement(item.element, metadata)) ? null : metadata;
+          selectedElementPage = selectedElement ? selectedPage : null;
         }
         selecting = false;
         open = true;
-        render();
+        if (replacedExisting) commitFeedback();
+        else render();
       },
     });
   }
 
   async function startRecording() {
-    if (!navigator.mediaDevices?.getDisplayMedia || typeof MediaRecorder === "undefined") return;
-    const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
-    const chunks: Blob[] = [];
-    const startedAt = Date.now();
-    mediaRecorder = new MediaRecorder(stream, { mimeType: "video/webm" });
-    mediaRecorder.ondataavailable = (event) => {
-      if (event.data.size > 0) chunks.push(event.data);
-    };
-    mediaRecorder.onstop = () => {
-      const blob = new Blob(chunks, { type: "video/webm" });
-      stream.getTracks().forEach((track) => track.stop());
-      recordingStates = [{
-        id: `recording-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-        blob,
-        url: URL.createObjectURL(blob),
-        contentType: blob.type || "video/webm",
-        durationMs: Math.max(0, Date.now() - startedAt),
-        createdAt: new Date().toISOString(),
-      }, ...recordingStates];
-      recording = false;
+    if (recording || recordingStarting || recordingSession) return;
+    if (!navigator.mediaDevices?.getDisplayMedia || typeof MediaRecorder === "undefined") {
+      recordingPrompt = false;
+      recordingError = "Screen recording is not supported by this browser.";
       render();
-    };
-    mediaRecorder.start();
-    recording = true;
+      return;
+    }
+    recordingStarting = true;
+    recordingError = null;
     render();
+
+    let displayStream: MediaStream | null = null;
+    let microphoneStream: MediaStream | null = null;
+    let output: RecordingOutput | null = null;
+    let overlay: RecordingAnnotationOverlay | null = null;
+    let recorder: MediaRecorder | null = null;
+    let session: RecordingSession | null = null;
+    let displayEnded = false;
+    let startupCancelled = false;
+    let outputStopped = false;
+    let overlayRemoved = false;
+    let recorderHandlersCleared = false;
+    let audioContextClosed = false;
+    const stoppedTracks = new Set<MediaStreamTrack>();
+    const disconnectedNodes = new Set<AudioNode>();
+    const cleanupStartup = () => {
+      startupCancelled = true;
+      if (!unmounted) root.style.display = "";
+      if (session?.cleaned) return;
+      if (recorder && !recorderHandlersCleared) {
+        recorderHandlersCleared = true;
+        clearRecorderHandlers(recorder);
+      }
+      if (overlay && !overlayRemoved) {
+        overlayRemoved = true;
+        overlay.remove();
+      }
+      if (output && !outputStopped) {
+        outputStopped = true;
+        output.stop();
+        if (output.video) output.video.srcObject = null;
+      }
+      [output?.mixedStream, output?.generatedStream, microphoneStream, displayStream].forEach((stream) => stream?.getTracks().forEach((track) => {
+        if (stoppedTracks.has(track)) return;
+        stoppedTracks.add(track);
+        track.stop();
+      }));
+      output?.audioNodes.forEach((node) => {
+        if (disconnectedNodes.has(node)) return;
+        disconnectedNodes.add(node);
+        safelyDisconnect(node);
+      });
+      if (output?.audioContext && !audioContextClosed) {
+        audioContextClosed = true;
+        void output.audioContext.close().catch(() => undefined);
+      }
+      if (session) session.cleaned = true;
+    };
+    cancelRecordingStartup = cleanupStartup;
+    try {
+      displayStream = await navigator.mediaDevices.getDisplayMedia(RECORDING_CAPTURE_OPTIONS);
+      const displayVideoTrack = liveDisplayVideoTrack(displayStream);
+      let rejectDisplayEnded!: (reason: Error) => void;
+      const displayEndedSignal = new Promise<never>((_, reject) => { rejectDisplayEnded = reject; });
+      displayVideoTrack.addEventListener?.("ended", () => {
+        displayEnded = true;
+        if (session) requestRecordingStop(session);
+        else rejectDisplayEnded(new Error("The shared display ended before recording started."));
+      }, { once: true });
+      if (startupCancelled || unmounted) throw new Error("Recording was cancelled.");
+      const microphoneCapture = getMicrophoneCapture().then((stream) => {
+        if (!stream || (!startupCancelled && !unmounted && !displayEnded)) return stream;
+        stopStreams(stream);
+        return null;
+      });
+      microphoneStream = await Promise.race([microphoneCapture, displayEndedSignal]);
+      if (startupCancelled || unmounted || displayEnded) throw new Error("The shared display ended before recording started.");
+      const format = selectRecordingFormat();
+      output = await createRecordingOutput(displayStream, microphoneStream);
+      liveDisplayVideoTrack(displayStream);
+      if (startupCancelled || unmounted || displayEnded) throw new Error("The shared display ended before recording started.");
+      overlay = createRecordingAnnotationOverlay({
+        onStop: () => stopRecording(),
+        microphoneAvailable: output.audioSources.includes("microphone"),
+        displayAudioAvailable: output.audioSources.includes("display"),
+        onMicrophoneEnabled: (enabled) => {
+          const gain = recordingSession?.microphoneGain;
+          if (gain) gain.gain.value = enabled ? 1 : 0;
+          else tracksByKind(microphoneStream, "audio").forEach((track) => { track.enabled = enabled; });
+        },
+      });
+      recorder = format.mimeType ? new MediaRecorder(output.stream, { mimeType: format.mimeType }) : new MediaRecorder(output.stream);
+      liveDisplayVideoTrack(displayStream);
+      if (startupCancelled || unmounted || displayEnded) throw new Error("The shared display ended before recording started.");
+      const startedSession: RecordingSession = {
+        id: `recording-session-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        displayStream,
+        microphoneStream,
+        generatedStream: output.generatedStream,
+        mixedStream: output.mixedStream,
+        outputStream: output.stream,
+        overlay,
+        video: output.video,
+        recorder,
+        chunks: [],
+        startedAt: Date.now(),
+        audioSources: output.audioSources,
+        microphoneCaptured: output.audioSources.includes("microphone"),
+        displayAudioCaptured: output.audioSources.includes("display"),
+        microphoneGain: output.microphoneGain,
+        audioContext: output.audioContext,
+        audioNodes: output.audioNodes,
+        stopOutput: output.stop,
+        startedPage: pageContext(),
+        endedAt: null,
+        endedPage: null,
+        stopRequested: false,
+        finalized: false,
+        cleaned: false,
+        failed: false,
+      };
+      session = startedSession;
+      recorder.ondataavailable = (event) => {
+        if (!startedSession.finalized && event.data.size > 0) startedSession.chunks.push(event.data);
+      };
+      recorder.onerror = () => {
+        if (startedSession.finalized) return;
+        startedSession.failed = true;
+        recordingError = "The browser recorder failed. Try sharing the screen again.";
+        requestRecordingStop(startedSession);
+      };
+      recorder.onstop = () => finalizeRecordingSession(startedSession);
+      recorder.start();
+      if (startedSession.finalized || displayEnded) throw new Error("The shared display ended before recording started.");
+      root.style.display = "none";
+      recordingSession = startedSession;
+      if (cancelRecordingStartup === cleanupStartup) cancelRecordingStartup = null;
+      recording = true;
+      recordingPrompt = false;
+      recordingStarting = false;
+      startRecordingTimer(startedSession);
+      render();
+    } catch (error) {
+      cleanupStartup();
+      if (cancelRecordingStartup === cleanupStartup) cancelRecordingStartup = null;
+      recordingStarting = false;
+      recordingPrompt = false;
+      if (!unmounted) {
+        recordingError = recordingStartupError(error);
+        render();
+      }
+    }
   }
 
   async function captureScreenshot(captureMode: "full" | "selection") {
+    const capturedPage = pageContext();
     showScreenshotChoices = false;
+    screenshotError = null;
     root.style.display = "none";
     try {
-      const baseCapture = config.screenshotProvider ? await config.screenshotProvider() : await captureScreenStill();
+      await waitForVisualUpdate();
+      const baseCapture = config.screenshotProvider ? await config.screenshotProvider() : await captureScreenStill(screenshotCaptureOwner, teardownController.signal);
       let selectionRect: ViewportSelectionRect | undefined;
       if (captureMode === "selection") {
-        selectionRect = await selectScreenshotArea(baseCapture) ?? undefined;
+        selectionRect = await selectScreenshotArea(baseCapture, teardownController.signal) ?? undefined;
         if (!selectionRect) return;
       }
       const capture = selectionRect ? await cropScreenshotCapture(baseCapture, selectionRect) : baseCapture;
       const dataUrl = await blobToDataUrl(capture.blob);
-      const annotations = await annotateCaptureOnPage(capture);
+      const annotations = await annotateCaptureOnPage(capture, [], teardownController.signal);
       if (!annotations) return;
       const annotatedBlob = annotations.length > 0 ? await composeScreenshotBlob({
         id: "pending-screenshot",
@@ -644,9 +1080,10 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
         contentType: capture.contentType || capture.blob.type || "image/png",
         captureMode,
         selectionRect,
-        annotations: [],
-        notes: [],
-      }, annotations) : capture.blob;
+         annotations: [],
+         notes: [],
+         page: capturedPage,
+       }, annotations) : capture.blob;
       const nextState: ScreenshotState = {
         id: `screenshot-${Date.now()}-${Math.random().toString(36).slice(2)}`,
         blob: annotatedBlob,
@@ -661,26 +1098,159 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
         selectionRect,
         annotations,
         notes: [],
+        page: capturedPage,
       };
       screenshotStates = [nextState, ...screenshotStates];
       activeScreenshotId = nextState.id;
+      persistDraft();
+    } catch (error) {
+      if (!teardownController.signal.aborted) {
+        screenshotError = error instanceof Error ? error.message : "Screenshot capture failed. Try sharing the screen again.";
+      }
     } finally {
       root.style.display = "";
+      if (unmounted) return;
       open = true;
       render();
     }
   }
 
   function stopRecording() {
-    if (mediaRecorder && mediaRecorder.state !== "inactive") mediaRecorder.stop();
-    mediaRecorder = null;
+    if (recordingSession) requestRecordingStop(recordingSession);
+  }
+
+  function requestRecordingStop(session: RecordingSession, discard = false) {
+    if (session.finalized) return;
+    if (session.stopRequested) {
+      if (discard) {
+        session.finalized = true;
+        clearRecorderHandlers(session.recorder);
+        cleanupRecordingSession(session);
+      }
+      return;
+    }
+    session.endedAt = Date.now();
+    session.endedPage = pageContext();
+    session.stopRequested = true;
+    stopRecordingTimer();
     recording = false;
-    render();
+    if (!unmounted) root.style.display = "";
+    session.overlay?.remove();
+    if (!unmounted) render();
+    if (discard) {
+      session.finalized = true;
+      clearRecorderHandlers(session.recorder);
+      if (session.recorder.state !== "inactive") {
+        try { session.recorder.stop(); } catch { /* Cleanup below owns all resources. */ }
+      }
+      cleanupRecordingSession(session);
+      return;
+    }
+    if (session.recorder.state !== "inactive") {
+      try {
+        session.recorder.stop();
+        return;
+      } catch {
+        recordingError = "The recording could not be stopped cleanly. No recording was added.";
+      }
+    }
+    finalizeRecordingSession(session);
+  }
+
+  function finalizeRecordingSession(session: RecordingSession) {
+    if (session.finalized) return;
+    if (session.endedAt === null) {
+      session.endedAt = Date.now();
+      session.endedPage = pageContext();
+    }
+    session.finalized = true;
+    clearRecorderHandlers(session.recorder);
+    const chunks = session.chunks.filter((chunk) => chunk.size > 0);
+    const durationMs = Math.max(0, session.endedAt - session.startedAt);
+    cleanupRecordingSession(session);
+    if (session.failed) {
+      if (!unmounted) render();
+      return;
+    }
+    if (unmounted || chunks.length === 0) {
+      if (!unmounted) {
+        recordingError = "The browser produced an empty recording. Nothing was added; try recording again.";
+        render();
+      }
+      return;
+    }
+    const mimeType = authoritativeRecordingMimeType(session.recorder, chunks);
+    const extension = recordingExtension(mimeType);
+    if (!mimeType || !extension) {
+      recordingError = "The browser did not identify a supported recording format. No recording was added; try a current Chromium browser.";
+      render();
+      return;
+    }
+    const blob = new Blob(chunks, { type: mimeType });
+    if (blob.size === 0) {
+      recordingError = "The browser produced an empty recording. Nothing was added; try recording again.";
+      render();
+      return;
+    }
+    const nextState: RecordingState = {
+      id: `recording-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      blob,
+      url: URL.createObjectURL(blob),
+      contentType: mimeType,
+      durationMs,
+      createdAt: new Date().toISOString(),
+      extension,
+      mimeType,
+      audioSources: session.audioSources,
+      microphoneCaptured: session.microphoneCaptured,
+      displayAudioCaptured: session.displayAudioCaptured,
+      startedPage: session.startedPage,
+      endedPage: session.endedPage!,
+    };
+    recordingStates = [nextState, ...recordingStates];
+    activeRecordingId = nextState.id;
+    recordingError = null;
+    commitFeedback();
+  }
+
+  function cleanupRecordingSession(session: RecordingSession) {
+    if (session.cleaned) return;
+    session.cleaned = true;
+    if (recordingSession === session) recordingSession = null;
+    recording = false;
+    stopRecordingTimer();
+    if (!unmounted) root.style.display = "";
+    session.stopOutput();
+    session.overlay?.remove();
+    stopStreams(session.outputStream, session.mixedStream, session.generatedStream, session.microphoneStream, session.displayStream);
+    session.audioNodes.forEach((node) => safelyDisconnect(node));
+    if (session.audioContext) void session.audioContext.close().catch(() => undefined);
+    if (session.video) session.video.srcObject = null;
+  }
+
+  function startRecordingTimer(session: RecordingSession) {
+    stopRecordingTimer();
+    const update = () => {
+      if (recordingSession !== session || session.finalized || unmounted) return;
+      session.overlay?.updateElapsed(Date.now() - session.startedAt);
+    };
+    update();
+    recordingTimer = window.setInterval(update, 1000);
+  }
+
+  function stopRecordingTimer() {
+    if (recordingTimer === null) return;
+    window.clearInterval(recordingTimer);
+    recordingTimer = null;
   }
 
   function downloadRecording(state: RecordingState) {
     const index = recordingStates.findIndex((item) => item.id === state.id);
-    downloadBlob(state.blob, `feedback-recording-${index + 1 || Date.now()}.webm`);
+    downloadBlob(state.blob, `feedback-recording-${index + 1 || Date.now()}.${state.extension}`);
+  }
+
+  function activeRecording() {
+    return recordingStates.find((item) => item.id === activeRecordingId) ?? recordingStates[0] ?? null;
   }
 
   function downloadScreenshot() {
@@ -696,7 +1266,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   async function editScreenshot(state: ScreenshotState) {
     root.style.display = "none";
     try {
-      const annotations = await annotateCaptureOnPage({ blob: state.originalBlob, width: state.width, height: state.height, contentType: state.contentType }, state.annotations);
+      const annotations = await annotateCaptureOnPage({ blob: state.originalBlob, width: state.width, height: state.height, contentType: state.contentType }, state.annotations, teardownController.signal);
       if (!annotations) return;
       if (sameAnnotations(annotations, state.annotations)) return;
       await updateScreenshotAnnotations(state.id, annotations);
@@ -726,17 +1296,24 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
       annotationsCount: item.annotations.length,
       annotations: item.annotations,
       notes: item.notes,
+      page: item.page,
     };
   }
 
   function recordingPayload(item: RecordingState, index: number): FeedbackReportPayload["recordings"][number] {
     return {
       kind: "video",
-      filename: `feedback-recording-${index + 1}.webm`,
+      filename: `feedback-recording-${index + 1}.${item.extension}`,
       contentType: item.contentType,
       sizeBytes: item.blob.size,
       durationMs: item.durationMs,
       createdAt: item.createdAt,
+      audioSources: item.audioSources,
+      microphoneCaptured: item.microphoneCaptured,
+      displayAudioCaptured: item.displayAudioCaptured,
+      mimeType: item.mimeType,
+      startedPage: item.startedPage,
+      endedPage: item.endedPage,
     };
   }
 
@@ -776,21 +1353,26 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     const blob = await composeScreenshotBlob(state, annotations);
     URL.revokeObjectURL(state.url);
     screenshotStates = screenshotStates.map((item) => item.id === id ? { ...item, blob, url: URL.createObjectURL(blob), contentType: blob.type || "image/png", annotations } : item);
-    render();
+    commitFeedback();
   }
 
   function updateScreenshotNotes(id: string, notes: string[]) {
     screenshotStates = screenshotStates.map((item) => item.id === id ? { ...item, notes } : item);
-    render();
+    commitFeedback();
   }
 
-  async function exportFeedbackZip(payload: FeedbackReportPayload) {
+  function feedbackExportSnapshot(payload: FeedbackReportPayload): FeedbackExportSnapshot {
+    const payloadJson = JSON.stringify(payload, null, 2);
     const files: ZipFileEntry[] = [
-      { path: "feedback.json", blob: new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }) },
+      { path: "feedback.json", blob: new Blob([payloadJson], { type: "application/json" }) },
       ...screenshotStates.flatMap((state, index) => screenshotFiles(state, index)),
-      ...recordingStates.map((state, index) => ({ path: `recordings/feedback-recording-${index + 1}.webm`, blob: state.blob })),
+      ...recordingStates.map((state, index) => ({ path: `recordings/feedback-recording-${index + 1}.${state.extension}`, blob: state.blob })),
     ];
-    const zip = await createZip(files);
+    return { payload: JSON.parse(payloadJson) as FeedbackReportPayload, files };
+  }
+
+  async function exportFeedbackZip(snapshot: FeedbackExportSnapshot) {
+    const zip = await createZip(snapshot.files);
     downloadBlob(zip, `feedback-${resolved.projectKey}-${resolved.reviewSessionId || "ad-hoc"}-${Date.now()}.zip`);
   }
 
@@ -800,18 +1382,731 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     return files;
   }
 
+  function hasCommittedFeedback() {
+    return elementComments.length > 0 || screenshotStates.length > 0 || recordingStates.length > 0;
+  }
+
+  function draftSnapshot(): FeedbackDraft {
+    return {
+      elementComments,
+      recordings: recordingStates.map(({ url: _url, ...state }) => state),
+      screenshots: screenshotStates.map(({ url: _url, originalUrl: _originalUrl, dataUrl: _dataUrl, ...state }) => state),
+      activeRecordingId,
+      activeScreenshotId,
+    };
+  }
+
+  function persistDraft() {
+    if (draftHydrating) {
+      draftChangedDuringHydration = true;
+      return;
+    }
+    if (!draftStore) return;
+    void draftStore.save(draftSnapshot()).catch((error) => {
+      if (unmounted || persistenceError) return;
+      persistenceError = error instanceof FeedbackDraftConflictError
+        ? "This feedback draft changed in another widget or tab. Your feedback is still here; export it before reopening."
+        : "Feedback could not be saved in this browser. Keep this page open and export before leaving.";
+      render();
+    });
+  }
+
+  function commitFeedback() {
+    persistDraft();
+    render();
+  }
+
+  async function hydrateDraft() {
+    try {
+      const openedStore = await openFeedbackDraft<FeedbackDraft>({
+        origin: window.location.origin,
+        projectKey: resolved.projectKey,
+        environment: resolved.environment,
+        reviewSessionId: resolved.reviewSessionId,
+      });
+      const draft = await openedStore.load();
+      if (unmounted) {
+        if (draftChangedDuringHydration) await openedStore.save(draftSnapshot());
+        return;
+      }
+      draftStore = openedStore;
+      resolved.reviewSessionId = openedStore.reviewSessionId;
+      if (draft && !draftChangedDuringHydration) {
+        elementComments = draft.elementComments;
+        recordingStates = draft.recordings.map((state) => ({ ...state, url: URL.createObjectURL(state.blob) }));
+        screenshotStates = draft.screenshots.map((state) => ({
+          ...state,
+          url: URL.createObjectURL(state.blob),
+          originalUrl: URL.createObjectURL(state.originalBlob),
+          dataUrl: "",
+        }));
+        activeRecordingId = draft.activeRecordingId;
+        activeScreenshotId = draft.activeScreenshotId;
+      }
+    } catch {
+      if (unmounted) return;
+      persistenceError = "Feedback storage is unavailable. Keep this page open and export before leaving.";
+    } finally {
+      if (!unmounted) {
+        draftHydrating = false;
+        if (draftChangedDuringHydration) persistDraft();
+        render();
+      }
+    }
+  }
+
+  async function clearFeedback() {
+    await draftReady;
+    if (!draftStore) return;
+    try {
+      await draftStore.clear();
+    } catch (error) {
+      persistenceError = error instanceof FeedbackDraftConflictError
+        ? "This feedback draft changed in another widget or tab. Reopen before clearing it; your feedback is still here."
+        : "Feedback could not be cleared from browser storage.";
+      render();
+      return;
+    }
+    recordingStates.forEach(revokeRecording);
+    screenshotStates.forEach(revokeScreenshot);
+    elementComments = [];
+    recordingStates = [];
+    screenshotStates = [];
+    activeRecordingId = null;
+    activeScreenshotId = null;
+    selectedElement = null;
+    selectedElementPage = null;
+    lastExportSnapshot = null;
+    clearConfirmation = false;
+    render();
+  }
+
   render();
+  draftReady = hydrateDraft();
 
   return {
     unmount() {
+      if (unmounted) return;
+      unmounted = true;
+      teardownController.abort();
       stopPicker?.();
-      if (mediaRecorder && mediaRecorder.state !== "inactive") mediaRecorder.stop();
+      stopRecordingTimer();
+      cancelRecordingStartup?.();
+      cancelRecordingStartup = null;
+      if (recordingSession) requestRecordingStop(recordingSession, true);
+      releaseSharedScreenCapture(screenshotCaptureOwner);
       recordingStates.forEach(revokeRecording);
       screenshotStates.forEach(revokeScreenshot);
       root.remove();
       style.remove();
     },
   };
+}
+
+async function createRecordingOutput(displayStream: MediaStream, microphoneStream: MediaStream | null): Promise<RecordingOutput> {
+  const audio = await createRecordingAudio(displayStream, microphoneStream);
+  return recordingOutputWithVideo(displayStream, null, null, () => undefined, audio);
+}
+
+function recordingOutputWithVideo(videoStream: MediaStream, generatedStream: MediaStream | null, video: HTMLVideoElement | null, stop: () => void, audio: Omit<RecordingOutput, "stream" | "generatedStream" | "video" | "stop">): RecordingOutput {
+  const videoTracks = tracksByKind(videoStream, "video");
+  const audioTracks = tracksByKind(audio.mixedStream, "audio");
+  return {
+    ...audio,
+    stream: mediaStreamFromTracks([...videoTracks, ...audioTracks]),
+    generatedStream,
+    video,
+    stop,
+  };
+}
+
+async function createRecordingAudio(displayStream: MediaStream, microphoneStream: MediaStream | null): Promise<Omit<RecordingOutput, "stream" | "generatedStream" | "video" | "stop">> {
+  const displayTracks = tracksByKind(displayStream, "audio");
+  const microphoneTracks = tracksByKind(microphoneStream, "audio");
+  const sources: Array<"microphone" | "display"> = [];
+  if (displayTracks.length > 0) sources.push("display");
+  if (microphoneTracks.length > 0) sources.push("microphone");
+  if (sources.length === 0) return { mixedStream: null, audioContext: null, audioNodes: [], microphoneGain: null, audioSources: [] };
+
+  const AudioContextConstructor = window.AudioContext ?? (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (AudioContextConstructor) {
+    let audioContext: AudioContext | null = null;
+    const audioNodes: AudioNode[] = [];
+    let provisionalMixedStream: MediaStream | null = null;
+    try {
+      audioContext = new AudioContextConstructor();
+      if (audioContext.state === "suspended") await audioContext.resume();
+      if (audioContext.state !== "running") throw new Error(`Audio context is ${audioContext.state}.`);
+      const destination = audioContext.createMediaStreamDestination();
+      provisionalMixedStream = destination.stream;
+      audioNodes.push(destination);
+      let microphoneGain: GainNode | null = null;
+      if (displayTracks.length > 0) {
+        const displaySource = audioContext.createMediaStreamSource(mediaStreamFromTracks(displayTracks));
+        displaySource.connect(destination);
+        audioNodes.push(displaySource);
+      }
+      if (microphoneTracks.length > 0) {
+        const microphoneSource = audioContext.createMediaStreamSource(mediaStreamFromTracks(microphoneTracks));
+        audioNodes.push(microphoneSource);
+        microphoneGain = audioContext.createGain();
+        microphoneGain.gain.value = 1;
+        microphoneSource.connect(microphoneGain).connect(destination);
+        audioNodes.push(microphoneGain);
+      }
+      return { mixedStream: destination.stream, audioContext, audioNodes, microphoneGain, audioSources: sources };
+    } catch {
+      audioNodes.forEach((node) => safelyDisconnect(node));
+      stopStreams(provisionalMixedStream);
+      if (audioContext) await audioContext.close().catch(() => undefined);
+      // A single source is an explicit supported fallback when Web Audio cannot mix.
+    }
+  }
+  const fallbackSource = displayTracks[0] ? "display" : "microphone";
+  const fallbackTrack = displayTracks[0] ?? microphoneTracks[0]!;
+  return {
+    mixedStream: mediaStreamFromTracks([fallbackTrack]),
+    audioContext: null,
+    audioNodes: [],
+    microphoneGain: null,
+    audioSources: [fallbackSource],
+  };
+}
+
+function selectRecordingFormat() {
+  const candidates = [
+    "video/webm;codecs=vp9,opus",
+    "video/webm;codecs=vp8,opus",
+    "video/webm;codecs=opus",
+    "video/webm",
+    "video/mp4;codecs=h264,aac",
+    "video/mp4",
+  ];
+  const supports = MediaRecorder.isTypeSupported;
+  const mimeType = typeof supports === "function" ? candidates.find((candidate) => supports.call(MediaRecorder, candidate)) ?? "" : "";
+  return { mimeType };
+}
+
+function authoritativeRecordingMimeType(recorder: MediaRecorder, chunks: Blob[]) {
+  const recorderType = typeof recorder.mimeType === "string" ? recorder.mimeType.trim() : "";
+  if (recorderType) return recorderType;
+  const chunkTypes = [...new Set(chunks.map((chunk) => chunk.type.trim()).filter(Boolean))];
+  return chunkTypes.length === 1 ? chunkTypes[0]! : "";
+}
+
+function recordingExtension(mimeType: string) {
+  const base = mimeType.toLowerCase().split(";", 1)[0];
+  if (base === "video/webm") return "webm";
+  if (base === "video/mp4") return "mp4";
+  if (base === "video/ogg") return "ogv";
+  if (base === "video/x-matroska") return "mkv";
+  return null;
+}
+
+function liveDisplayVideoTrack(stream: MediaStream) {
+  const track = tracksByKind(stream, "video").find((candidate) => candidate.readyState === "live");
+  if (!track) throw new Error("The shared display has no live video track.");
+  return track;
+}
+
+function clearRecorderHandlers(recorder: MediaRecorder) {
+  recorder.ondataavailable = null;
+  recorder.onerror = null;
+  recorder.onstop = null;
+}
+
+function stopStreams(...streams: Array<MediaStream | null | undefined>) {
+  const stopped = new Set<MediaStreamTrack>();
+  streams.forEach((stream) => stream?.getTracks().forEach((track) => {
+    if (stopped.has(track)) return;
+    stopped.add(track);
+    track.stop();
+  }));
+}
+
+function safelyDisconnect(node: AudioNode) {
+  try { node.disconnect(); } catch { /* A partially connected graph is still safe to clean. */ }
+}
+
+function recordingStartupError(error: unknown) {
+  if (error instanceof DOMException && (error.name === "NotAllowedError" || error.name === "AbortError")) {
+    return "Screen sharing was not started. Allow screen access and choose a surface to record.";
+  }
+  const detail = error instanceof Error ? error.message : "The browser could not start recording.";
+  return `Recording could not start: ${detail}`;
+}
+
+function tracksByKind(stream: MediaStream | null, kind: "audio" | "video") {
+  if (!stream) return [];
+  const typedGetter = kind === "audio" ? stream.getAudioTracks : stream.getVideoTracks;
+  if (typeof typedGetter === "function") return typedGetter.call(stream);
+  return stream.getTracks().filter((track) => track.kind === kind);
+}
+
+function mediaStreamFromTracks(tracks: MediaStreamTrack[]) {
+  if (typeof MediaStream !== "undefined") return new MediaStream(tracks);
+  return { getTracks: () => tracks } as MediaStream;
+}
+
+function requestRecordingFrame(callback: FrameRequestCallback) {
+  if (typeof window.requestAnimationFrame === "function") return window.requestAnimationFrame(callback);
+  return window.setTimeout(() => callback(Date.now()), 16);
+}
+
+function cancelRecordingFrame(id: number) {
+  if (typeof window.cancelAnimationFrame === "function") window.cancelAnimationFrame(id);
+  else window.clearTimeout(id);
+}
+
+async function waitForVisualUpdate() {
+  await new Promise((resolve) => requestRecordingFrame(() => resolve(undefined)));
+  await new Promise((resolve) => requestRecordingFrame(() => resolve(undefined)));
+}
+
+function createRecordingAnnotationOverlay(options: { onStop: () => void; microphoneAvailable: boolean; displayAudioAvailable: boolean; onMicrophoneEnabled: (enabled: boolean) => void }): RecordingAnnotationOverlay {
+  const width = Math.max(1, window.innerWidth);
+  const height = Math.max(1, window.innerHeight);
+  const overlay = node("div", { className: "afw-recording-annotation" }) as HTMLDivElement;
+  const canvas = document.createElement("canvas");
+  const toolbar = node("div", { className: "afw-recording-annotation-toolbar" });
+  const annotations: ScreenshotAnnotation[] = [];
+  let state: ScreenshotState = {
+    id: "recording-annotation",
+    blob: new Blob(),
+    url: "",
+    originalBlob: new Blob(),
+    originalUrl: "",
+    dataUrl: "",
+    width,
+    height,
+    contentType: "image/png",
+    captureMode: "full",
+    annotations,
+    notes: [],
+    page: pageContext(),
+  };
+  let mode: "navigate" | "select" | "draw" | "circle" | "rectangle" | "arrow" | "text" = "navigate";
+  let selectedId: string | null = null;
+  let microphoneEnabled = options.microphoneAvailable;
+  let elapsedMs = 0;
+  const timer = node("span", { className: "afw-recording-timer", text: formatDuration(elapsedMs) });
+  const displayAudioStatus = node("span", { className: "afw-small afw-recording-status", text: options.displayAudioAvailable ? "Display audio shared" : "No display audio" });
+  let undoStack: ScreenshotAnnotation[][] = [];
+  let drag: null
+    | { action: "draw"; pointerId: number; client: { x: number; y: number }; points: Array<{ x: number; y: number }> }
+    | { action: "box"; pointerId: number; client: { x: number; y: number }; kind: "circle" | "rectangle" | "arrow"; start: { x: number; y: number }; point: { x: number; y: number } }
+    | { action: "move" | "resize"; pointerId: number; id: string; handle?: ResizeHandle; clientStart: { x: number; y: number }; client: { x: number; y: number }; annotations: ScreenshotAnnotation[] } = null;
+  let activeTextEditor: (InlineTextEditor & { readonly annotationId: string | null }) | null = null;
+  let cleanupToolbarDrag: (() => void) | null = null;
+  let scrollFrame: number | null = null;
+  let toolbarPositioned = false;
+  let removed = false;
+  const onResize = () => {
+    if (removed) return;
+    const nextWidth = Math.max(1, window.innerWidth);
+    const nextHeight = Math.max(1, window.innerHeight);
+    canvas.width = nextWidth;
+    canvas.height = nextHeight;
+    state = { ...state, width: nextWidth, height: nextHeight };
+    clampToolbarPosition();
+    activeTextEditor?.reposition();
+    renderOverlay();
+  };
+  const onScroll = () => {
+    if (removed || scrollFrame !== null) return;
+    scrollFrame = requestRecordingFrame(() => {
+      scrollFrame = null;
+      if (removed) return;
+      activeTextEditor?.reposition();
+      renderOverlay();
+    });
+  };
+
+  canvas.className = "afw-recording-annotation-canvas";
+  canvas.width = width;
+  canvas.height = height;
+  overlay.append(canvas, toolbar);
+  shieldWidgetEvents(overlay);
+  document.body.append(overlay);
+  window.addEventListener("resize", onResize);
+  window.addEventListener("scroll", onScroll, { passive: true });
+  document.addEventListener("keydown", onKeyDown, true);
+  renderToolbar();
+  renderOverlay();
+
+  canvas.addEventListener("dblclick", (event) => {
+    if (mode !== "select" || activeTextEditor) return;
+    const hit = findAnnotationAtPoint(annotations, recordingDocumentPoint(canvas, event), 1, 1);
+    if (!hit || hit.kind !== "text") return;
+    event.preventDefault();
+    startTextEditor({ x: hit.x, y: hit.y }, hit);
+  });
+
+  canvas.addEventListener("pointerdown", (event) => {
+    if (event.isPrimary === false || event.button !== 0) return;
+    if (drag) return;
+    const point = recordingDocumentPoint(canvas, event);
+    const client = eventClientPoint(event);
+    if (mode === "select") {
+      const selected = annotations.find((annotation) => annotation.id === selectedId);
+      const handle = selected && resizeHandleAtPoint(selected, point, 1, 1);
+      if (selected && handle) {
+        drag = { action: "resize", pointerId: event.pointerId, id: selected.id, handle, clientStart: client, client, annotations: [...annotations] };
+      } else {
+        const hit = findAnnotationAtPoint(annotations, point, 1, 1);
+        selectedId = hit?.id ?? null;
+        if (hit) drag = { action: "move", pointerId: event.pointerId, id: hit.id, clientStart: client, client, annotations: [...annotations] };
+      }
+      if (drag) canvas.setPointerCapture(event.pointerId);
+      renderOverlay();
+      return;
+    }
+    if (mode === "text") {
+      if (!activeTextEditor) {
+        event.preventDefault();
+        startTextEditor(point);
+      }
+      return;
+    }
+    if (mode === "draw") drag = { action: "draw", pointerId: event.pointerId, client, points: [point] };
+    if (mode === "circle" || mode === "rectangle" || mode === "arrow") drag = { action: "box", pointerId: event.pointerId, client, kind: mode, start: point, point };
+    if (drag) canvas.setPointerCapture(event.pointerId);
+  });
+
+  canvas.addEventListener("pointermove", (event) => {
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    const point = recordingDocumentPoint(canvas, event);
+    const client = eventClientPoint(event);
+    if (drag.action === "draw") drag = { ...drag, client, points: [...drag.points, point] };
+    else if (drag.action === "box") drag = { ...drag, client, point };
+    else drag = { ...drag, client };
+    renderOverlay();
+  });
+
+  canvas.addEventListener("pointerup", (event) => {
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    const completedDrag = drag;
+    drag = null;
+    if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+    if (completedDrag.action === "move" || completedDrag.action === "resize") {
+      const releaseClient = eventClientPoint(event);
+      const dx = releaseClient.x - completedDrag.clientStart.x;
+      const dy = releaseClient.y - completedDrag.clientStart.y;
+      if (Math.hypot(dx, dy) >= 4) {
+        const original = completedDrag.annotations.find((annotation) => annotation.id === completedDrag.id);
+        if (original) {
+          pushUndo();
+          const transformed = completedDrag.action === "move"
+            ? moveAnnotation(original, dx, dy)
+            : resizeAnnotationFromHandle(original, completedDrag.handle!, dx, dy);
+          annotations.splice(0, annotations.length, ...completedDrag.annotations.map((annotation) => annotation.id === completedDrag.id ? transformed : annotation));
+        }
+      }
+      renderOverlay();
+      return;
+    }
+    const lastPoint = completedDrag.action === "draw" ? completedDrag.points.at(-1)! : completedDrag.action === "box" ? completedDrag.point : null;
+    if (!lastPoint) return;
+    const releasePoint = pointWithClientDelta(lastPoint, completedDrag.client, eventClientPoint(event));
+    if (completedDrag.action === "draw") {
+      const points = samePoint(lastPoint, releasePoint) ? completedDrag.points : [...completedDrag.points, releasePoint];
+      if (points.length < 2) return renderOverlay();
+      pushUndo();
+      annotations.push({ id: annotationId(), kind: "draw", points });
+    }
+    if (completedDrag.action === "box") {
+      const annotation = boxAnnotation(completedDrag.kind, completedDrag.start, releasePoint);
+      if (annotation) {
+        pushUndo();
+        annotations.push(annotation);
+      }
+    }
+    renderOverlay();
+  });
+
+  canvas.addEventListener("pointercancel", cancelAnnotationDrag);
+  canvas.addEventListener("lostpointercapture", cancelAnnotationDrag);
+
+  function renderToolbar() {
+    toolbar.replaceChildren(
+      toolbarHandle(),
+      toolButton("Navigate", cursorIcon(), "navigate"),
+      toolButton("Select", cursorIcon(), "select"),
+      toolButton("Draw", pencilIcon(), "draw"),
+      toolButton("Circle", circleIcon(), "circle"),
+      toolButton("Rectangle", rectangleIcon(), "rectangle"),
+      toolButton("Arrow", arrowIcon(), "arrow"),
+      toolButton("Text", textIcon(), "text"),
+      iconButton("Undo", undoIcon(), () => undoAnnotation()),
+      micButton(),
+      displayAudioStatus,
+      timer,
+      iconTextButton("Stop", stopIcon(), "afw-button afw-recording-stop", options.onStop, "Stop recording"),
+    );
+    refreshMode();
+  }
+
+  function toolbarHandle() {
+    const handle = button("Move", "afw-recording-toolbar-handle", undefined);
+    handle.setAttribute("aria-label", "Move recording toolbar");
+    handle.title = "Move recording toolbar";
+    handle.addEventListener("pointerdown", (event) => {
+      if (event.isPrimary === false || event.button !== 0) return;
+      if (cleanupToolbarDrag) return;
+      event.preventDefault();
+      const rect = toolbar.getBoundingClientRect();
+      const pointerId = event.pointerId;
+      const offsetX = event.clientX - rect.left;
+      const offsetY = event.clientY - rect.top;
+      const move = (moveEvent: PointerEvent) => {
+        if (moveEvent.pointerId !== pointerId) return;
+        const left = clamp(moveEvent.clientX - offsetX, 8, Math.max(8, window.innerWidth - rect.width - 8));
+        const top = clamp(moveEvent.clientY - offsetY, 8, Math.max(8, window.innerHeight - rect.height - 8));
+        toolbar.style.left = `${left}px`;
+        toolbar.style.top = `${top}px`;
+        toolbar.style.right = "auto";
+        toolbar.style.bottom = "auto";
+        toolbar.style.transform = "none";
+        toolbarPositioned = true;
+      };
+      const stop = (stopEvent?: PointerEvent) => {
+        if (stopEvent && stopEvent.pointerId !== pointerId) return;
+        handle.removeEventListener("pointermove", move);
+        handle.removeEventListener("pointerup", stop);
+        handle.removeEventListener("pointercancel", stop);
+        handle.removeEventListener("lostpointercapture", stop);
+        cleanupToolbarDrag = null;
+        if (handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
+      };
+      cleanupToolbarDrag = () => stop();
+      handle.setPointerCapture(pointerId);
+      handle.addEventListener("pointermove", move);
+      handle.addEventListener("pointerup", stop);
+      handle.addEventListener("pointercancel", stop);
+      handle.addEventListener("lostpointercapture", stop);
+    });
+    return handle;
+  }
+
+  function clampToolbarPosition() {
+    if (!toolbarPositioned) return;
+    const rect = toolbar.getBoundingClientRect();
+    const left = clamp(Number.parseFloat(toolbar.style.left) || rect.left, 8, Math.max(8, window.innerWidth - rect.width - 8));
+    const top = clamp(Number.parseFloat(toolbar.style.top) || rect.top, 8, Math.max(8, window.innerHeight - rect.height - 8));
+    toolbar.style.left = `${left}px`;
+    toolbar.style.top = `${top}px`;
+  }
+
+  function cancelAnnotationDrag(event?: PointerEvent, shouldRender = true) {
+    if (!drag || (event && event.pointerId !== drag.pointerId)) return false;
+    const pointerId = drag.pointerId;
+    drag = null;
+    if (canvas.hasPointerCapture(pointerId)) canvas.releasePointerCapture(pointerId);
+    if (shouldRender) renderOverlay();
+    return true;
+  }
+
+  function micButton() {
+    const label = !options.microphoneAvailable ? "Mic unavailable" : microphoneEnabled ? "Mic on" : "Mic muted";
+    const mic = iconTextButton(label, microphoneEnabled ? micIcon() : micOffIcon(), "afw-button secondary", () => toggleMicrophone(), label);
+    mic.disabled = !options.microphoneAvailable;
+    return mic;
+  }
+
+  function toggleMicrophone() {
+    if (!options.microphoneAvailable) return;
+    microphoneEnabled = !microphoneEnabled;
+    options.onMicrophoneEnabled(microphoneEnabled);
+    renderToolbar();
+  }
+
+  function toolButton(label: string, icon: SVGSVGElement, nextMode: typeof mode) {
+    const tool = iconButton(label, icon, () => {
+      cancelAnnotationDrag(undefined, false);
+      if (mode === "select" && nextMode !== "select") selectedId = null;
+      mode = nextMode;
+      refreshMode();
+      renderOverlay();
+    });
+    tool.dataset.recordingTool = nextMode;
+    tool.className = mode === nextMode ? "afw-button afw-icon-button" : "afw-button secondary afw-icon-button";
+    return tool;
+  }
+
+  function refreshMode() {
+    canvas.style.pointerEvents = mode === "navigate" ? "none" : "auto";
+    toolbar.querySelectorAll<HTMLButtonElement>("[data-recording-tool]").forEach((tool) => {
+      tool.className = tool.dataset.recordingTool === mode ? "afw-button afw-icon-button" : "afw-button secondary afw-icon-button";
+    });
+  }
+
+  function pushUndo() {
+    undoStack = [...undoStack, [...annotations]];
+  }
+
+  function undoAnnotation() {
+    const previous = undoStack.at(-1);
+    if (!previous) return;
+    undoStack = undoStack.slice(0, -1);
+    annotations.splice(0, annotations.length, ...previous);
+    selectedId = null;
+    renderOverlay();
+  }
+
+  function startTextEditor(point: { x: number; y: number }, existing?: Extract<ScreenshotAnnotation, { kind: "text" }>) {
+    if (activeTextEditor) return;
+    selectedId = existing?.id ?? null;
+    renderOverlay();
+    const editor = createInlineTextEditor({
+      parent: overlay,
+      canvas,
+      imageSize: () => {
+        const rect = canvas.getBoundingClientRect();
+        return { width: rect.width || canvas.width, height: rect.height || canvas.height };
+      },
+      x: point.x,
+      y: point.y,
+      position: () => ({ x: point.x - window.scrollX, y: point.y - window.scrollY }),
+      fontSize: existing?.fontSize ?? TEXT_BASE_FONT_SIZE,
+      value: existing?.text ?? "",
+      onCommit: (value) => {
+        activeTextEditor = null;
+        if (existing) {
+          mode = "select";
+          refreshMode();
+          const empty = !value.trim();
+          if (!empty && value === existing.text) return renderOverlay();
+          pushUndo();
+          if (empty) {
+            const next = annotations.filter((annotation) => annotation.id !== existing.id);
+            annotations.splice(0, annotations.length, ...next);
+            selectedId = null;
+          } else {
+            const geometry = textAnnotationGeometry(value, existing.fontSize);
+            const next = annotations.map((annotation) => annotation.id === existing.id ? { ...existing, text: value, ...geometry } : annotation);
+            annotations.splice(0, annotations.length, ...next);
+          }
+        } else if (value.trim()) {
+          const geometry = textAnnotationGeometry(value, TEXT_BASE_FONT_SIZE);
+          pushUndo();
+          annotations.push({ id: annotationId(), kind: "text", x: point.x, y: point.y, text: value, ...geometry, fontSize: TEXT_BASE_FONT_SIZE });
+        }
+        renderOverlay();
+      },
+      onCancel: () => {
+        activeTextEditor = null;
+        if (existing) {
+          mode = "select";
+          refreshMode();
+        }
+        renderOverlay();
+      },
+    });
+    activeTextEditor = Object.assign(editor, { annotationId: existing?.id ?? null });
+    renderOverlay();
+  }
+
+  function onKeyDown(event: KeyboardEvent) {
+    if (isEditableEventTarget(event.target)) return;
+    if (event.key === "Escape") {
+      if (!drag && !selectedId) return;
+      event.preventDefault();
+      event.stopPropagation();
+      cancelAnnotationDrag(undefined, false);
+      selectedId = null;
+      renderOverlay();
+      return;
+    }
+    if (mode !== "select") return;
+    if ((event.key === "Delete" || event.key === "Backspace") && selectedId) {
+      event.preventDefault();
+      event.stopPropagation();
+      cancelAnnotationDrag(undefined, false);
+      pushUndo();
+      const next = annotations.filter((annotation) => annotation.id !== selectedId);
+      annotations.splice(0, annotations.length, ...next);
+      selectedId = null;
+      renderOverlay();
+    }
+  }
+
+  function renderOverlay() {
+    if (removed) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / (rect.width || canvas.width);
+    const scaleY = canvas.height / (rect.height || canvas.height);
+    const manipulation = drag?.action === "move" || drag?.action === "resize" ? drag : null;
+    const original = manipulation?.annotations.find((annotation) => annotation.id === manipulation.id);
+    const dx = manipulation ? manipulation.client.x - manipulation.clientStart.x : 0;
+    const dy = manipulation ? manipulation.client.y - manipulation.clientStart.y : 0;
+    const preview = manipulation && original
+      ? manipulation.action === "move" ? moveAnnotation(original, dx, dy) : resizeAnnotationFromHandle(original, manipulation.handle!, dx, dy)
+      : null;
+    for (const annotation of annotations) {
+      if (annotation.id === activeTextEditor?.annotationId) continue;
+      const displayed = annotation.id === preview?.id ? preview : annotation;
+      renderAnnotation(ctx, offsetAnnotation(displayed, -window.scrollX, -window.scrollY), scaleX, scaleY);
+    }
+    if (drag?.action === "draw") renderAnnotation(ctx, offsetAnnotation({ id: "preview", kind: "draw", points: drag.points }, -window.scrollX, -window.scrollY), scaleX, scaleY);
+    if (drag?.action === "box") {
+      const preview = boxAnnotation(drag.kind, drag.start, drag.point, "preview");
+      if (preview) renderAnnotation(ctx, offsetAnnotation(preview, -window.scrollX, -window.scrollY), scaleX, scaleY);
+    }
+    const selected = preview ?? annotations.find((annotation) => annotation.id === selectedId);
+    if (selected && selected.id !== activeTextEditor?.annotationId) {
+      renderSelection(ctx, offsetAnnotation(selected, -window.scrollX, -window.scrollY), scaleX, scaleY, scaleX, scaleY);
+    }
+  }
+
+  return {
+    width,
+    height,
+    remove: () => {
+      if (removed) return;
+      removed = true;
+      activeTextEditor?.destroy();
+      activeTextEditor = null;
+      cleanupToolbarDrag?.();
+      document.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("scroll", onScroll);
+      if (scrollFrame !== null) cancelRecordingFrame(scrollFrame);
+      scrollFrame = null;
+      overlay.remove();
+    },
+    updateElapsed: (durationMs) => {
+      if (removed) return;
+      elapsedMs = durationMs;
+      timer.textContent = formatDuration(elapsedMs);
+    },
+  };
+}
+
+function recordingDocumentPoint(canvas: HTMLCanvasElement, event: MouseEvent | PointerEvent) {
+  const rect = canvas.getBoundingClientRect();
+  return { x: event.clientX - rect.left + window.scrollX, y: event.clientY - rect.top + window.scrollY };
+}
+
+function samePoint(a: { readonly x: number; readonly y: number }, b: { readonly x: number; readonly y: number }) {
+  return a.x === b.x && a.y === b.y;
+}
+
+function eventClientPoint(event: PointerEvent) {
+  return { x: event.clientX, y: event.clientY };
+}
+
+function pointWithClientDelta(point: { readonly x: number; readonly y: number }, previousClient: { readonly x: number; readonly y: number }, client: { readonly x: number; readonly y: number }) {
+  return { x: point.x + client.x - previousClient.x, y: point.y + client.y - previousClient.y };
+}
+
+function offsetAnnotation(annotation: ScreenshotAnnotation, offsetX: number, offsetY: number): ScreenshotAnnotation {
+  if (annotation.kind === "draw") {
+    return { ...annotation, points: annotation.points.map((point) => ({ x: point.x + offsetX, y: point.y + offsetY })) };
+  }
+  return { ...annotation, x: annotation.x + offsetX, y: annotation.y + offsetY };
 }
 
 function inferEnvironment() {
@@ -843,10 +2138,10 @@ function pageContext(): FeedbackPageContext {
   };
 }
 
-function addCommentForElement(items: FeedbackElementComment[], element: FeedbackSelectedElement, comment: string) {
-  const existing = items.find((item) => sameElement(item.element, element));
-  if (!existing) return [{ element, comments: [comment] }, ...items];
-  return items.map((item) => sameElement(item.element, element) ? { ...item, comments: [...item.comments, comment] } : item);
+function addCommentForElement(items: FeedbackElementComment[], element: FeedbackSelectedElement, page: FeedbackPageContext, comment: string) {
+  const existing = items.find((item) => samePage(item.page, page) && sameElement(item.element, element));
+  if (!existing) return [{ element, comments: [comment], page }, ...items];
+  return items.map((item) => samePage(item.page, page) && sameElement(item.element, element) ? { ...item, comments: [...item.comments, comment] } : item);
 }
 
 function appendCommentAtIndex(items: FeedbackElementComment[], elementIndex: number, comment: string) {
@@ -884,15 +2179,44 @@ function sameElement(a: FeedbackSelectedElement, b: FeedbackSelectedElement) {
   return a.selector === b.selector && a.humanLabel === b.humanLabel;
 }
 
-async function captureScreenStill(): Promise<FeedbackScreenshotCapture> {
-  if (!navigator.mediaDevices?.getDisplayMedia) throw new Error("Screen capture is not supported by this browser");
-  const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+function samePage(a: FeedbackPageContext, b: FeedbackPageContext) {
+  return a.origin === b.origin && a.route === b.route;
+}
+
+async function captureScreenStill(owner: object, signal?: AbortSignal): Promise<FeedbackScreenshotCapture> {
+  const stream = await acquireSharedScreenCapture(owner, signal);
+  const video = document.createElement("video");
   try {
-    const video = document.createElement("video");
+    throwIfAborted(signal);
     video.srcObject = stream;
     video.muted = true;
     await video.play();
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    throwIfAborted(signal);
+    if (!video.videoWidth || !video.videoHeight) {
+      await new Promise<void>((resolve, reject) => {
+        const onMetadata = () => {
+          cleanup();
+          resolve();
+        };
+        const onError = () => {
+          cleanup();
+          reject(new Error("Could not load screen capture metadata"));
+        };
+        const onAbort = () => {
+          cleanup();
+          reject(signal?.reason ?? new DOMException("Screenshot capture was cancelled", "AbortError"));
+        };
+        const cleanup = () => {
+          video.removeEventListener("loadedmetadata", onMetadata);
+          video.removeEventListener("error", onError);
+          signal?.removeEventListener("abort", onAbort);
+        };
+        video.addEventListener("loadedmetadata", onMetadata, { once: true });
+        video.addEventListener("error", onError, { once: true });
+        signal?.addEventListener("abort", onAbort, { once: true });
+      });
+    }
+    await waitForFreshVideoFrames(video, signal);
     const width = video.videoWidth || window.innerWidth;
     const height = video.videoHeight || window.innerHeight;
     const canvas = document.createElement("canvas");
@@ -903,12 +2227,130 @@ async function captureScreenStill(): Promise<FeedbackScreenshotCapture> {
     ctx.drawImage(video, 0, 0, width, height);
     return { blob: await canvasToBlob(canvas), width, height, contentType: "image/png" };
   } finally {
-    stream.getTracks().forEach((track) => track.stop());
+    video.srcObject = null;
   }
 }
 
-async function selectScreenshotArea(capture: FeedbackScreenshotCapture): Promise<ViewportSelectionRect | null> {
-  const source = await imageFromBlob(capture.blob);
+async function waitForFreshVideoFrames(video: HTMLVideoElement, signal?: AbortSignal) {
+  for (let index = 0; index < 2; index += 1) {
+    await new Promise<void>((resolve, reject) => {
+      throwIfAborted(signal);
+      const displayTrack = tracksByKind(video.srcObject as MediaStream | null, "video")[0];
+      let callbackId: number | null = null;
+      let animationFrameId: number | null = null;
+      let settled = false;
+      const cleanup = () => {
+        if (callbackId !== null) video.cancelVideoFrameCallback?.(callbackId);
+        if (animationFrameId !== null) cancelAnimationFrame(animationFrameId);
+        clearTimeout(timeoutId);
+        signal?.removeEventListener("abort", onAbort);
+        video.removeEventListener("error", onVideoError);
+        displayTrack?.removeEventListener?.("ended", onTrackEnded);
+      };
+      const settle = (error?: unknown) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (error) reject(error);
+        else resolve();
+      };
+      const onAbort = () => settle(signal?.reason ?? new DOMException("Screenshot capture was cancelled", "AbortError"));
+      const onVideoError = () => settle(new Error("Screen capture video failed while waiting for a fresh frame"));
+      const onTrackEnded = () => settle(new Error("The shared display ended while capturing a screenshot"));
+      const timeoutId = setTimeout(() => settle(new Error("Timed out waiting for a fresh screen capture frame")), SCREENSHOT_FRAME_TIMEOUT_MS);
+      signal?.addEventListener("abort", onAbort, { once: true });
+      video.addEventListener("error", onVideoError, { once: true });
+      displayTrack?.addEventListener?.("ended", onTrackEnded, { once: true });
+      if (displayTrack?.readyState === "ended") return settle(new Error("The shared display ended while capturing a screenshot"));
+      if (typeof video.requestVideoFrameCallback === "function") callbackId = video.requestVideoFrameCallback(() => settle());
+      else animationFrameId = requestAnimationFrame(() => settle());
+    });
+  }
+}
+
+function throwIfAborted(signal?: AbortSignal) {
+  if (signal?.aborted) throw signal.reason ?? new DOMException("Screenshot capture was cancelled", "AbortError");
+}
+
+async function acquireSharedScreenCapture(owner: object, signal?: AbortSignal) {
+  if (!navigator.mediaDevices?.getDisplayMedia) throw new Error("Screen capture is not supported by this browser");
+  throwIfAborted(signal);
+  screenshotCaptureOwners.add(owner);
+  if (sharedScreenCaptureStream && !hasLiveVideoTrack(sharedScreenCaptureStream)) sharedScreenCaptureStream = null;
+  if (!sharedScreenCaptureStream && !pendingScreenCapture) {
+    const acquisition = navigator.mediaDevices.getDisplayMedia(SCREENSHOT_CAPTURE_OPTIONS).then((stream) => {
+      tracksByKind(stream, "video").forEach((track) => {
+        track.addEventListener?.("ended", () => {
+          if (sharedScreenCaptureStream === stream && !hasLiveVideoTrack(stream)) sharedScreenCaptureStream = null;
+        }, { once: true });
+      });
+      if (screenshotCaptureOwners.size === 0) {
+        stream.getTracks().forEach((track) => track.stop());
+      } else if (!hasLiveVideoTrack(stream)) {
+        stream.getTracks().forEach((track) => track.stop());
+        throw new Error("The selected screenshot surface has no live video track");
+      } else {
+        sharedScreenCaptureStream = stream;
+      }
+      return stream;
+    });
+    pendingScreenCapture = acquisition;
+    void acquisition.finally(() => {
+      if (pendingScreenCapture === acquisition) pendingScreenCapture = null;
+    }).catch(() => undefined);
+  }
+  const acquisition = sharedScreenCaptureStream ? Promise.resolve(sharedScreenCaptureStream) : pendingScreenCapture!;
+  return await promiseWithAbort(acquisition, signal);
+}
+
+function promiseWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  throwIfAborted(signal);
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      cleanup();
+      reject(signal.reason ?? new DOMException("Screenshot capture was cancelled", "AbortError"));
+    };
+    const cleanup = () => signal.removeEventListener("abort", onAbort);
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then((value) => {
+      cleanup();
+      resolve(value);
+    }, (error) => {
+      cleanup();
+      reject(error);
+    });
+  });
+}
+
+async function getMicrophoneCapture() {
+  if (!navigator.mediaDevices?.getUserMedia) return null;
+  try {
+    return await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+  } catch {
+    return null;
+  }
+}
+
+function hasLiveVideoTrack(stream: MediaStream) {
+  return tracksByKind(stream, "video").some((track) => track.readyState !== "ended");
+}
+
+function releaseSharedScreenCapture(owner: object) {
+  screenshotCaptureOwners.delete(owner);
+  if (screenshotCaptureOwners.size > 0) return;
+  sharedScreenCaptureStream?.getTracks().forEach((track) => track.stop());
+  sharedScreenCaptureStream = null;
+}
+
+async function selectScreenshotArea(capture: FeedbackScreenshotCapture, signal?: AbortSignal): Promise<ViewportSelectionRect | null> {
+  let source: HTMLImageElement;
+  try {
+    source = await promiseWithAbort(imageFromBlob(capture.blob), signal);
+  } catch (error) {
+    if (signal?.aborted) return null;
+    throw error;
+  }
   return new Promise((resolve) => {
     const overlay = document.createElement("div");
     const help = node("div", { className: "afw-selection-help", text: "Drag on the screenshot to crop · Esc to cancel" });
@@ -924,16 +2366,35 @@ async function selectScreenshotArea(capture: FeedbackScreenshotCapture): Promise
     document.body.append(overlay);
 
     let start: { x: number; y: number } | null = null;
+    let activePointerId: number | null = null;
+    let finished = false;
 
     function finish(value: ViewportSelectionRect | null) {
+      if (finished) return;
+      finished = true;
+      document.removeEventListener("keydown", onKeyDown, true);
+      signal?.removeEventListener("abort", onAbort);
+      overlay.removeEventListener("pointerdown", onPointerDown);
+      overlay.removeEventListener("pointermove", updateBox);
+      overlay.removeEventListener("pointerup", onPointerUp);
+      overlay.removeEventListener("pointercancel", onPointerCancel);
+      overlay.removeEventListener("lostpointercapture", onLostPointerCapture);
+      const pointerId = activePointerId;
+      activePointerId = null;
+      if (pointerId !== null) {
+        try {
+          if (overlay.hasPointerCapture(pointerId)) overlay.releasePointerCapture(pointerId);
+        } catch {
+          // Capture may already have been released by the browser.
+        }
+      }
       URL.revokeObjectURL(image.src);
       overlay.remove();
-      document.removeEventListener("keydown", onKeyDown, true);
       resolve(value);
     }
 
     function updateBox(event: PointerEvent) {
-      if (!start) return;
+      if (!start || event.pointerId !== activePointerId) return;
       const rect = normalizeRectWithinImage(start.x, start.y, event.clientX, event.clientY, image.getBoundingClientRect());
       Object.assign(box.style, {
         left: `${rect.x}px`,
@@ -947,19 +2408,24 @@ async function selectScreenshotArea(capture: FeedbackScreenshotCapture): Promise
       if (event.key === "Escape") finish(null);
     }
 
-    overlay.addEventListener("pointerdown", (event) => {
+    function onAbort() {
+      finish(null);
+    }
+
+    function onPointerDown(event: PointerEvent) {
+      if (activePointerId !== null) return;
       const imageRect = image.getBoundingClientRect();
       if (!pointInsideRect(event.clientX, event.clientY, imageRect)) return;
+      activePointerId = event.pointerId;
       start = clampPointToRect(event.clientX, event.clientY, imageRect);
       overlay.setPointerCapture(event.pointerId);
       updateBox(event);
-    });
-    overlay.addEventListener("pointermove", updateBox);
-    overlay.addEventListener("pointerup", (event) => {
-      if (!start) return finish(null);
+    }
+
+    function onPointerUp(event: PointerEvent) {
+      if (!start || event.pointerId !== activePointerId) return;
       const imageRect = image.getBoundingClientRect();
       const displayRect = normalizeRectWithinImage(start.x, start.y, event.clientX, event.clientY, imageRect);
-      overlay.releasePointerCapture(event.pointerId);
       if (displayRect.width < 8 || displayRect.height < 8) return finish(null);
       const scaleX = source.naturalWidth / imageRect.width;
       const scaleY = source.naturalHeight / imageRect.height;
@@ -969,8 +2435,24 @@ async function selectScreenshotArea(capture: FeedbackScreenshotCapture): Promise
         width: Math.round(displayRect.width * scaleX),
         height: Math.round(displayRect.height * scaleY),
       });
-    });
+    }
+
+    function onPointerCancel(event: PointerEvent) {
+      if (event.pointerId === activePointerId) finish(null);
+    }
+
+    function onLostPointerCapture(event: PointerEvent) {
+      if (event.pointerId === activePointerId) finish(null);
+    }
+
+    overlay.addEventListener("pointerdown", onPointerDown);
+    overlay.addEventListener("pointermove", updateBox);
+    overlay.addEventListener("pointerup", onPointerUp);
+    overlay.addEventListener("pointercancel", onPointerCancel);
+    overlay.addEventListener("lostpointercapture", onLostPointerCapture);
     document.addEventListener("keydown", onKeyDown, true);
+    signal?.addEventListener("abort", onAbort, { once: true });
+    if (signal?.aborted) onAbort();
   });
 }
 
@@ -1010,8 +2492,9 @@ async function cropScreenshotCapture(capture: FeedbackScreenshotCapture, rect: V
   return { blob, width: sourceWidth, height: sourceHeight, contentType: blob.type || capture.contentType || "image/png" };
 }
 
-function annotateCaptureOnPage(capture: FeedbackScreenshotCapture, initialAnnotations: ScreenshotAnnotation[] = []): Promise<ScreenshotAnnotation[] | null> {
+function annotateCaptureOnPage(capture: FeedbackScreenshotCapture, initialAnnotations: ScreenshotAnnotation[] = [], signal?: AbortSignal): Promise<ScreenshotAnnotation[] | null> {
   return new Promise((resolve) => {
+    if (signal?.aborted) return resolve(null);
     const overlay = node("div", { className: "afw-page-annotation" }) as HTMLDivElement;
     const stage = node("div", { className: "afw-page-annotation-stage" }) as HTMLDivElement;
     const image = document.createElement("img");
@@ -1032,13 +2515,24 @@ function annotateCaptureOnPage(capture: FeedbackScreenshotCapture, initialAnnota
       captureMode: "full",
       annotations: initialAnnotations,
       notes: [],
+      page: pageContext(),
     };
     let mode: "select" | "draw" | "circle" | "rectangle" | "arrow" | "text" = "draw";
     let selectedId: string | null = null;
     let undoStack: ScreenshotAnnotation[][] = [];
-    let drag: null | { action: "draw"; points: Array<{ x: number; y: number }> } | { action: "box"; kind: "circle" | "rectangle" | "arrow"; start: { x: number; y: number } } | { action: "move" | "resize"; id: string; start: { x: number; y: number }; annotations: ScreenshotAnnotation[] } = null;
+    let drag: null
+      | { action: "draw"; pointerId: number; points: Array<{ x: number; y: number }> }
+      | { action: "box"; pointerId: number; kind: "circle" | "rectangle" | "arrow"; start: { x: number; y: number } }
+      | { action: "move"; pointerId: number; id: string; start: { x: number; y: number }; clientStart: { x: number; y: number }; annotations: ScreenshotAnnotation[] }
+      | { action: "resize"; pointerId: number; id: string; handle: ResizeHandle; start: { x: number; y: number }; clientStart: { x: number; y: number }; annotations: ScreenshotAnnotation[] } = null;
+    let activeTextEditor: (InlineTextEditor & { readonly annotationId: string | null }) | null = null;
+    let toolbarPressActive = false;
+    let toolbarRefreshPending = false;
+    let finished = false;
+    const onAbort = () => finish(null);
     const onResize = () => {
       resizeCanvas();
+      activeTextEditor?.reposition();
       renderOverlay();
     };
 
@@ -1049,6 +2543,7 @@ function annotateCaptureOnPage(capture: FeedbackScreenshotCapture, initialAnnota
     stage.append(image, canvas);
     overlay.append(stage, toolbar, cancel);
     document.body.append(overlay);
+    signal?.addEventListener("abort", onAbort, { once: true });
     document.addEventListener("keydown", onKeyDown);
     image.addEventListener("load", () => {
       resizeCanvas();
@@ -1058,90 +2553,113 @@ function annotateCaptureOnPage(capture: FeedbackScreenshotCapture, initialAnnota
 
     canvas.addEventListener("dblclick", (event) => {
       const point = eventPointToImagePoint(canvas, state, event);
-      const hit = findAnnotationAtPoint(state.annotations, point);
+      const rect = canvas.getBoundingClientRect();
+      const hit = findAnnotationAtPoint(state.annotations, point, rect.width / state.width, rect.height / state.height);
       if (!hit || hit.kind !== "text") return;
-      const value = window.prompt("Annotation text", hit.text)?.trim();
-      if (!value) return;
-      pushUndo();
-      state.annotations = state.annotations.map((annotation) => annotation.id === hit.id ? { ...hit, text: value, width: textAnnotationWidth(value, hit.fontSize), height: textAnnotationHeight(hit.fontSize) } : annotation);
-      renderOverlay();
+      event.preventDefault();
+      startTextEditor({ x: hit.x, y: hit.y }, hit);
     });
 
     canvas.addEventListener("pointerdown", (event) => {
+      if (event.isPrimary === false || event.button !== 0 || drag) return;
       const point = eventPointToImagePoint(canvas, state, event);
       const selected = state.annotations.find((annotation) => annotation.id === selectedId);
-      if (selected && pointOnResizeHandle(selected, point)) {
-        drag = { action: "resize", id: selected.id, start: point, annotations: state.annotations };
+      const canvasRect = canvas.getBoundingClientRect();
+      const handle = selected && resizeHandleAtPoint(selected, point, canvasRect.width / state.width, canvasRect.height / state.height);
+      if (selected && handle) {
+        drag = { action: "resize", pointerId: event.pointerId, id: selected.id, handle, start: point, clientStart: { x: event.clientX, y: event.clientY }, annotations: state.annotations };
         canvas.setPointerCapture(event.pointerId);
         return;
       }
-      const hit = findAnnotationAtPoint(state.annotations, point);
+      const hit = findAnnotationAtPoint(state.annotations, point, canvasRect.width / state.width, canvasRect.height / state.height);
       if (hit) {
         selectedId = hit.id;
-        drag = { action: "move", id: hit.id, start: point, annotations: state.annotations };
+        drag = { action: "move", pointerId: event.pointerId, id: hit.id, start: point, clientStart: { x: event.clientX, y: event.clientY }, annotations: state.annotations };
         canvas.setPointerCapture(event.pointerId);
         renderOverlay();
         return;
       }
       selectedId = null;
       if (mode === "text") {
-        const value = window.prompt("Annotation text")?.trim();
-        if (!value) return;
-        pushUndo();
-        state.annotations = [...state.annotations, { id: annotationId(), kind: "text", x: point.x, y: point.y, text: value, width: textAnnotationWidth(value), height: textAnnotationHeight(), fontSize: 18 }];
-        mode = "select";
-        renderToolbar();
-        renderOverlay();
+        if (!activeTextEditor) {
+          event.preventDefault();
+          startTextEditor(point);
+        }
         return;
       }
-      if (mode === "draw") drag = { action: "draw", points: [point] };
-      if (mode === "circle" || mode === "rectangle" || mode === "arrow") drag = { action: "box", kind: mode, start: point };
-      if (drag) canvas.setPointerCapture(event.pointerId);
+      if (mode === "draw") drag = { action: "draw", pointerId: event.pointerId, points: [point] };
+      if (mode === "circle" || mode === "rectangle" || mode === "arrow") drag = { action: "box", pointerId: event.pointerId, kind: mode, start: point };
+      if (drag) {
+        canvas.setPointerCapture(event.pointerId);
+      }
       renderOverlay();
     });
 
     canvas.addEventListener("pointermove", (event) => {
-      if (!drag) return;
+      if (!drag || event.pointerId !== drag.pointerId) return;
       const point = eventPointToImagePoint(canvas, state, event);
       if (drag.action === "draw") drag = { ...drag, points: [...drag.points, point] };
       renderOverlay(point);
     });
 
     canvas.addEventListener("pointerup", (event) => {
-      if (!drag) return;
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      const currentDrag = drag;
       const point = eventPointToImagePoint(canvas, state, event);
-      canvas.releasePointerCapture(event.pointerId);
-      if (drag.action === "draw" && drag.points.length > 1) {
-        const annotation = { id: annotationId(), kind: "draw", points: drag.points } as const;
+      drag = null;
+      if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+      if (currentDrag.action === "draw" && currentDrag.points.length > 1) {
+        const annotation = { id: annotationId(), kind: "draw", points: currentDrag.points } as const;
         selectedId = annotation.id;
         pushUndo();
         state.annotations = [...state.annotations, annotation];
       }
-      if (drag.action === "box") {
-        const annotation = boxAnnotation(drag.kind, drag.start, point);
+      if (currentDrag.action === "box") {
+        const annotation = boxAnnotation(currentDrag.kind, currentDrag.start, point);
         if (annotation) {
           selectedId = annotation.id;
           pushUndo();
           state.annotations = [...state.annotations, annotation];
         }
       }
-      if (drag.action === "move" || drag.action === "resize") {
-        const currentDrag = drag;
-        const dx = point.x - drag.start.x;
-        const dy = point.y - drag.start.y;
-        pushUndo();
-        state.annotations = currentDrag.annotations.map((annotation) => {
-          if (annotation.id !== currentDrag.id) return annotation;
-          return currentDrag.action === "move" ? moveAnnotation(annotation, dx, dy) : resizeAnnotationFromDelta(annotation, dx, dy);
-        });
+      if (currentDrag.action === "move" || currentDrag.action === "resize") {
+        const dx = point.x - currentDrag.start.x;
+        const dy = point.y - currentDrag.start.y;
+        const changed = Math.hypot(event.clientX - currentDrag.clientStart.x, event.clientY - currentDrag.clientStart.y) >= 4;
+        if (changed) {
+          pushUndo();
+          state.annotations = currentDrag.annotations.map((annotation) => {
+            if (annotation.id !== currentDrag.id) return annotation;
+            return currentDrag.action === "move" ? moveAnnotation(annotation, dx, dy) : resizeAnnotationFromHandle(annotation, currentDrag.handle, dx, dy);
+          });
+        }
       }
-      drag = null;
       mode = "select";
       renderToolbar();
       renderOverlay();
     });
+    canvas.addEventListener("pointercancel", cancelDrag);
+    canvas.addEventListener("lostpointercapture", cancelDrag);
 
     window.addEventListener("resize", onResize);
+    toolbar.addEventListener("pointerdown", () => {
+      toolbarPressActive = true;
+    });
+    toolbar.addEventListener("mousedown", () => {
+      toolbarPressActive = true;
+    });
+    toolbar.addEventListener("click", () => {
+      toolbarPressActive = false;
+      if (!toolbarRefreshPending) return;
+      toolbarRefreshPending = false;
+      if (!finished) renderToolbar();
+    });
+    toolbar.addEventListener("focusout", (event) => {
+      if (!toolbarRefreshPending || event.relatedTarget instanceof Node && toolbar.contains(event.relatedTarget)) return;
+      toolbarPressActive = false;
+      toolbarRefreshPending = false;
+      if (!finished) renderToolbar();
+    });
 
     function renderToolbar() {
       toolbar.replaceChildren(
@@ -1154,6 +2672,16 @@ function annotateCaptureOnPage(capture: FeedbackScreenshotCapture, initialAnnota
         iconButton("Undo", undoIcon(), () => undoAnnotation()),
         iconTextButton("Save", checkIcon(), "afw-button afw-page-annotation-save", () => finish(state.annotations)),
       );
+    }
+
+    function cancelDrag(event: PointerEvent) {
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      const pointerId = drag.pointerId;
+      drag = null;
+      if (canvas.hasPointerCapture(pointerId)) canvas.releasePointerCapture(pointerId);
+      mode = "select";
+      renderToolbar();
+      renderOverlay();
     }
 
     function toolButton(label: string, icon: SVGSVGElement, nextMode: typeof mode) {
@@ -1178,20 +2706,85 @@ function annotateCaptureOnPage(capture: FeedbackScreenshotCapture, initialAnnota
       renderOverlay();
     }
 
+    function startTextEditor(point: { x: number; y: number }, existing?: Extract<ScreenshotAnnotation, { kind: "text" }>) {
+      if (activeTextEditor) return;
+      selectedId = existing?.id ?? null;
+      renderOverlay();
+      const editor = createInlineTextEditor({
+        parent: stage,
+        canvas,
+        imageSize: () => ({ width: state.width, height: state.height }),
+        x: point.x,
+        y: point.y,
+        fontSize: existing?.fontSize ?? TEXT_BASE_FONT_SIZE,
+        value: existing?.text ?? "",
+        onCommit: (value, reason, nextFocus) => {
+          activeTextEditor = null;
+          mode = "select";
+          toolbarRefreshPending = reason === "blur" && (toolbarPressActive || nextFocus instanceof Node && toolbar.contains(nextFocus));
+          if (!toolbarRefreshPending) renderToolbar();
+          if (existing) {
+            const empty = !value.trim();
+            if (!empty && value === existing.text) return renderOverlay();
+            pushUndo();
+            if (empty) {
+              state.annotations = state.annotations.filter((annotation) => annotation.id !== existing.id);
+              selectedId = null;
+            } else {
+              const geometry = textAnnotationGeometry(value, existing.fontSize);
+              state.annotations = state.annotations.map((annotation) => annotation.id === existing.id ? { ...existing, text: value, ...geometry } : annotation);
+            }
+          } else if (value.trim()) {
+            const geometry = textAnnotationGeometry(value, TEXT_BASE_FONT_SIZE);
+            const annotation = { id: annotationId(), kind: "text", x: point.x, y: point.y, text: value, ...geometry, fontSize: TEXT_BASE_FONT_SIZE } as const;
+            pushUndo();
+            state.annotations = [...state.annotations, annotation];
+            selectedId = annotation.id;
+          }
+          renderOverlay();
+        },
+        onCancel: () => {
+          activeTextEditor = null;
+          mode = "select";
+          renderToolbar();
+          renderOverlay();
+        },
+      });
+      activeTextEditor = Object.assign(editor, { annotationId: existing?.id ?? null });
+      renderOverlay();
+    }
+
     function renderOverlay(previewPoint?: { x: number; y: number }) {
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       const scaleX = canvas.width / state.width;
       const scaleY = canvas.height / state.height;
-      for (const annotation of state.annotations) renderAnnotation(ctx, annotation, scaleX, scaleY);
+      const resizing = drag?.action === "resize" ? drag : null;
+      const moving = drag?.action === "move" ? drag : null;
+      const original = resizing?.annotations.find((annotation) => annotation.id === resizing.id);
+      const resizePreview = resizing && original && previewPoint ? resizeAnnotationFromHandle(
+        original,
+        resizing.handle,
+        previewPoint.x - resizing.start.x,
+        previewPoint.y - resizing.start.y,
+      ) : null;
+      const moveOriginal = moving?.annotations.find((annotation) => annotation.id === moving.id);
+      const movePreview = moving && moveOriginal && previewPoint ? moveAnnotation(
+        moveOriginal,
+        previewPoint.x - moving.start.x,
+        previewPoint.y - moving.start.y,
+      ) : null;
+      for (const annotation of state.annotations) {
+        if (annotation.id !== activeTextEditor?.annotationId) renderAnnotation(ctx, annotation.id === resizePreview?.id ? resizePreview : annotation.id === movePreview?.id ? movePreview : annotation, scaleX, scaleY);
+      }
       if (drag?.action === "draw") renderAnnotation(ctx, { id: "preview", kind: "draw", points: drag.points }, scaleX, scaleY);
       if (drag?.action === "box" && previewPoint) {
         const preview = boxAnnotation(drag.kind, drag.start, previewPoint, "preview");
         if (preview) renderAnnotation(ctx, preview, scaleX, scaleY);
       }
-      const selected = state.annotations.find((annotation) => annotation.id === selectedId);
-      if (selected) renderSelection(ctx, selected, scaleX, scaleY);
+      const selected = resizePreview ?? movePreview ?? state.annotations.find((annotation) => annotation.id === selectedId);
+      if (selected && selected.id !== activeTextEditor?.annotationId) renderSelection(ctx, selected, scaleX, scaleY);
     }
 
     function resizeCanvas() {
@@ -1203,6 +2796,7 @@ function annotateCaptureOnPage(capture: FeedbackScreenshotCapture, initialAnnota
     }
 
     function onKeyDown(event: KeyboardEvent) {
+      if (event.target instanceof HTMLTextAreaElement) return;
       if (event.key === "Escape") finish(null);
       if ((event.key === "Delete" || event.key === "Backspace") && selectedId) {
         event.preventDefault();
@@ -1214,8 +2808,13 @@ function annotateCaptureOnPage(capture: FeedbackScreenshotCapture, initialAnnota
     }
 
     function finish(annotations: ScreenshotAnnotation[] | null) {
+      if (finished) return;
+      finished = true;
+      activeTextEditor?.destroy();
+      activeTextEditor = null;
       document.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("resize", onResize);
+      signal?.removeEventListener("abort", onAbort);
       URL.revokeObjectURL(imageUrl);
       overlay.remove();
       resolve(annotations);
@@ -1252,157 +2851,89 @@ function imageFromBlob(blob: Blob): Promise<HTMLImageElement> {
   });
 }
 
-function sizeAnnotationCanvas(image: HTMLImageElement, canvas: HTMLCanvasElement) {
-  const rect = image.getBoundingClientRect();
-  canvas.width = Math.max(1, Math.round(rect.width));
-  canvas.height = Math.max(1, Math.round(rect.height));
-}
+function createInlineTextEditor(options: {
+  readonly parent: HTMLElement;
+  readonly canvas: HTMLCanvasElement;
+  readonly imageSize: () => { readonly width: number; readonly height: number };
+  readonly x: number;
+  readonly y: number;
+  readonly position?: () => { readonly x: number; readonly y: number };
+  readonly fontSize: number;
+  readonly value: string;
+  readonly onCommit: (value: string, reason: "blur" | "shortcut", nextFocus: EventTarget | null) => void;
+  readonly onCancel: () => void;
+}): InlineTextEditor {
+  const editor = document.createElement("textarea");
+  let finished = false;
+  editor.className = "afw-inline-text-editor";
+  editor.setAttribute("aria-label", "Annotation text");
+  editor.rows = 1;
+  editor.spellcheck = true;
+  editor.wrap = "off";
+  editor.value = options.value;
+  options.parent.append(editor);
 
-function attachDrawing(canvas: HTMLCanvasElement, state: ScreenshotState, onStroke: (annotation: ScreenshotAnnotation) => void) {
-  let drawing = false;
-  let points: Array<{ x: number; y: number }> = [];
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-  ctx.lineWidth = 4;
-  ctx.lineCap = "round";
-  ctx.lineJoin = "round";
-  ctx.strokeStyle = "#f97316";
-
-  function point(event: PointerEvent) {
-    return eventPointToImagePoint(canvas, state, event);
-  }
-
-  canvas.addEventListener("pointerdown", (event) => {
-    const hitPoint = eventPointToImagePoint(canvas, state, event);
-    if (findAnnotationAtPoint(state.annotations, hitPoint)) return;
-    drawing = true;
-    canvas.setPointerCapture(event.pointerId);
-    const start = point(event);
-    points = [start];
-    ctx.beginPath();
-    const display = imagePointToCanvasPoint(canvas, state, start);
-    ctx.moveTo(display.x, display.y);
-  });
-  canvas.addEventListener("pointermove", (event) => {
-    if (!drawing) return;
-    const next = point(event);
-    points = [...points, next];
-    const display = imagePointToCanvasPoint(canvas, state, next);
-    ctx.lineTo(display.x, display.y);
-    ctx.stroke();
-  });
-  canvas.addEventListener("pointerup", (event) => {
-    if (!drawing) return;
-    drawing = false;
-    canvas.releasePointerCapture(event.pointerId);
-    if (points.length > 1) onStroke({ id: annotationId(), kind: "draw", points });
-  });
-}
-
-function attachBoxAnnotation(canvas: HTMLCanvasElement, state: ScreenshotState, kind: "circle" | "rectangle" | "arrow", onAnnotation: (annotation: ScreenshotAnnotation) => void) {
-  let start: { x: number; y: number } | null = null;
-
-  function point(event: PointerEvent) {
-    return eventPointToImagePoint(canvas, state, event);
-  }
-
-  canvas.addEventListener("pointerdown", (event) => {
-    const hitPoint = eventPointToImagePoint(canvas, state, event);
-    if (findAnnotationAtPoint(state.annotations, hitPoint)) return;
-    start = point(event);
-    canvas.setPointerCapture(event.pointerId);
-  });
-  canvas.addEventListener("pointerup", (event) => {
-    if (!start) return;
-    const startPoint = start;
-    const end = point(event);
-    canvas.releasePointerCapture(event.pointerId);
-    const x = Math.min(startPoint.x, end.x);
-    const y = Math.min(startPoint.y, end.y);
-    const width = Math.abs(end.x - startPoint.x);
-    const height = Math.abs(end.y - startPoint.y);
-    start = null;
-    if (kind === "arrow") {
-      if (Math.hypot(end.x - startPoint.x, end.y - startPoint.y) < 8) return;
-      onAnnotation({ id: annotationId(), kind, x: startPoint.x, y: startPoint.y, width: end.x - startPoint.x, height: end.y - startPoint.y });
-      return;
-    }
-    if (width < 8 || height < 8) return;
-    onAnnotation({ id: annotationId(), kind, x, y, width, height });
-  });
-}
-
-function attachTextAnnotation(canvas: HTMLCanvasElement, state: ScreenshotState, onText: (annotation: ScreenshotAnnotation) => void) {
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-  const drawingCtx = ctx;
-
-  function place(event: MouseEvent | PointerEvent) {
-    const hitPoint = eventPointToImagePoint(canvas, state, event);
-    if (findAnnotationAtPoint(state.annotations, hitPoint)) return;
-    const text = window.prompt("Annotation text");
-    const value = text?.trim();
-    if (!value) return;
-    const point = eventPointToImagePoint(canvas, state, event);
-    drawingCtx.font = "700 18px Inter, ui-sans-serif, system-ui, sans-serif";
-    drawingCtx.textBaseline = "top";
-    const paddingX = 8;
-    const paddingY = 5;
-    const metrics = drawingCtx.measureText(value);
-    const width = metrics.width + paddingX * 2;
-    const height = 30;
-    onText({ id: annotationId(), kind: "text", x: point.x, y: point.y, text: value, width, height, fontSize: 18 });
-  }
-
-  canvas.addEventListener("click", place);
-}
-
-function attachSelectionInteraction(canvas: HTMLCanvasElement, state: ScreenshotState, selectedId: string | null, onSelect: (id: string | null) => void, onChange: (annotations: ScreenshotAnnotation[]) => void) {
-  let drag: null | { id: string; action: "move" | "resize"; start: { x: number; y: number }; annotations: ScreenshotAnnotation[] } = null;
-
-  canvas.addEventListener("dblclick", (event) => {
-    const point = eventPointToImagePoint(canvas, state, event);
-    const hit = findAnnotationAtPoint(state.annotations, point);
-    if (!hit || hit.kind !== "text") return;
-    const value = window.prompt("Annotation text", hit.text)?.trim();
-    if (!value) return;
-    onChange(state.annotations.map((annotation) => annotation.id === hit.id ? { ...hit, text: value, width: textAnnotationWidth(value, hit.fontSize), height: textAnnotationHeight(hit.fontSize) } : annotation));
-  });
-
-  canvas.addEventListener("pointerdown", (event) => {
-    const point = eventPointToImagePoint(canvas, state, event);
-    const selected = state.annotations.find((annotation) => annotation.id === selectedId);
-    if (selected && pointOnResizeHandle(selected, point)) {
-      drag = { id: selected.id, action: "resize", start: point, annotations: state.annotations };
-      canvas.setPointerCapture(event.pointerId);
-      event.stopImmediatePropagation();
-      return;
-    }
-    const hit = findAnnotationAtPoint(state.annotations, point);
-    if (!hit) {
-      if (selectedId) onSelect(null);
-      return;
-    }
-    onSelect(hit.id);
-    drag = { id: hit.id, action: "move", start: point, annotations: state.annotations };
-    canvas.setPointerCapture(event.pointerId);
-    event.stopImmediatePropagation();
-  });
-
-  canvas.addEventListener("pointerup", (event) => {
-    if (!drag) return;
-    const end = eventPointToImagePoint(canvas, state, event);
-    canvas.releasePointerCapture(event.pointerId);
-    const dx = end.x - drag.start.x;
-    const dy = end.y - drag.start.y;
-    const annotations = drag.annotations.map((annotation) => {
-      if (annotation.id !== drag?.id) return annotation;
-      if (drag.action === "move") return moveAnnotation(annotation, dx, dy);
-      return resizeAnnotationFromDelta(annotation, dx, dy);
+  const reposition = () => {
+    const canvasRect = options.canvas.getBoundingClientRect();
+    const parentRect = options.parent.getBoundingClientRect();
+    const displayWidth = canvasRect.width || options.canvas.width;
+    const displayHeight = canvasRect.height || options.canvas.height;
+    const imageSize = options.imageSize();
+    const scaleX = displayWidth / imageSize.width;
+    const scaleY = displayHeight / imageSize.height;
+    const fontScale = Math.max(scaleX, scaleY);
+    const textScale = options.fontSize / TEXT_BASE_FONT_SIZE;
+    const geometry = textAnnotationGeometry(editor.value, options.fontSize);
+    const position = options.position?.() ?? options;
+    Object.assign(editor.style, {
+      left: `${canvasRect.left - parentRect.left + position.x * scaleX}px`,
+      top: `${canvasRect.top - parentRect.top + position.y * scaleY}px`,
+      width: `${geometry.width * scaleX}px`,
+      height: `${geometry.height * scaleY}px`,
+      fontSize: `${options.fontSize * fontScale}px`,
+      minWidth: "0",
+      minHeight: "0",
+      padding: `${3 * textScale * fontScale}px ${6 * textScale * fontScale}px`,
+      borderWidth: `${2 * textScale * fontScale}px`,
+      borderRadius: `${8 * textScale * fontScale}px`,
     });
-    drag = null;
-    onChange(annotations);
+  };
+
+  const finish = (commit: boolean, reason: "blur" | "shortcut" = "blur", nextFocus: EventTarget | null = null) => {
+    if (finished) return;
+    finished = true;
+    const value = editor.value;
+    editor.remove();
+    if (commit) options.onCommit(value, reason, nextFocus);
+    else options.onCancel();
+  };
+
+  editor.addEventListener("input", reposition);
+  editor.addEventListener("blur", (event) => finish(true, "blur", event.relatedTarget));
+  editor.addEventListener("keydown", (event) => {
+    event.stopPropagation();
+    if (event.key === "Escape") {
+      event.preventDefault();
+      finish(false);
+      return;
+    }
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      finish(true, "shortcut");
+    }
   });
+  reposition();
+  editor.focus();
+  if (options.value) editor.select();
+
+  return {
+    element: editor,
+    reposition,
+    destroy: () => {
+      finished = true;
+      editor.remove();
+    },
+  };
 }
 
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, width: number, height: number, radius: number) {
@@ -1475,18 +3006,22 @@ function renderAnnotation(ctx: CanvasRenderingContext2D, annotation: ScreenshotA
     renderArrow(ctx, annotation, scaleX, scaleY);
     return;
   }
+  const textScale = annotation.fontSize / TEXT_BASE_FONT_SIZE;
   const fontScale = Math.max(scaleX, scaleY);
   ctx.font = `700 ${annotation.fontSize * fontScale}px Inter, ui-sans-serif, system-ui, sans-serif`;
   ctx.textBaseline = "top";
   ctx.fillStyle = "rgba(255,255,255,.94)";
-  roundRect(ctx, annotation.x * scaleX, annotation.y * scaleY, annotation.width * scaleX, annotation.height * scaleY, 8 * Math.max(scaleX, scaleY));
+  roundRect(ctx, annotation.x * scaleX, annotation.y * scaleY, annotation.width * scaleX, annotation.height * scaleY, 8 * textScale * Math.max(scaleX, scaleY));
   ctx.fill();
   ctx.strokeStyle = "#ef4444";
-  ctx.lineWidth = 2 * Math.max(scaleX, scaleY);
-  roundRect(ctx, annotation.x * scaleX, annotation.y * scaleY, annotation.width * scaleX, annotation.height * scaleY, 8 * Math.max(scaleX, scaleY));
+  ctx.lineWidth = 2 * textScale * Math.max(scaleX, scaleY);
+  roundRect(ctx, annotation.x * scaleX, annotation.y * scaleY, annotation.width * scaleX, annotation.height * scaleY, 8 * textScale * Math.max(scaleX, scaleY));
   ctx.stroke();
   ctx.fillStyle = "#111827";
-  ctx.fillText(annotation.text, (annotation.x + 8) * scaleX, (annotation.y + 5) * scaleY);
+  const lineHeight = annotation.fontSize * 1.2 * fontScale;
+  annotation.text.split("\n").forEach((line, index) => {
+    ctx.fillText(line, (annotation.x + 8 * textScale) * scaleX, (annotation.y + 5 * textScale) * scaleY + index * lineHeight);
+  });
 }
 
 function renderArrow(ctx: CanvasRenderingContext2D, annotation: Extract<ScreenshotAnnotation, { kind: "arrow" }>, scaleX: number, scaleY: number) {
@@ -1510,24 +3045,34 @@ function renderArrow(ctx: CanvasRenderingContext2D, annotation: Extract<Screensh
   ctx.fill();
 }
 
-function renderSelection(ctx: CanvasRenderingContext2D, annotation: ScreenshotAnnotation, scaleX: number, scaleY: number) {
+function renderSelection(ctx: CanvasRenderingContext2D, annotation: ScreenshotAnnotation, scaleX: number, scaleY: number, pixelScaleX = 1, pixelScaleY = 1) {
   const bounds = annotationBounds(annotation);
   const x = bounds.x * scaleX;
   const y = bounds.y * scaleY;
   const width = bounds.width * scaleX;
   const height = bounds.height * scaleY;
   ctx.save();
-  ctx.setLineDash([6, 4]);
+  const pixelScale = Math.max(pixelScaleX, pixelScaleY);
+  ctx.setLineDash([6 * pixelScale, 4 * pixelScale]);
   ctx.strokeStyle = "#2563eb";
-  ctx.lineWidth = 2;
-  ctx.strokeRect(x - 4, y - 4, width + 8, height + 8);
+  ctx.lineWidth = 2 * pixelScale;
+  ctx.strokeRect(x - 4 * pixelScaleX, y - 4 * pixelScaleY, width + 8 * pixelScaleX, height + 8 * pixelScaleY);
   ctx.setLineDash([]);
   ctx.fillStyle = "#2563eb";
   ctx.strokeStyle = "white";
-  ctx.lineWidth = 2;
-  const handleSize = 10;
-  ctx.fillRect(x + width + 4 - handleSize / 2, y + height + 4 - handleSize / 2, handleSize, handleSize);
-  ctx.strokeRect(x + width + 4 - handleSize / 2, y + height + 4 - handleSize / 2, handleSize, handleSize);
+  ctx.lineWidth = 2 * pixelScale;
+  const handleWidth = 10 * pixelScaleX;
+  const handleHeight = 10 * pixelScaleY;
+  const handles = [
+    { x: x - 4 * pixelScaleX, y: y - 4 * pixelScaleY },
+    { x: x + width + 4 * pixelScaleX, y: y - 4 * pixelScaleY },
+    { x: x + width + 4 * pixelScaleX, y: y + height + 4 * pixelScaleY },
+    { x: x - 4 * pixelScaleX, y: y + height + 4 * pixelScaleY },
+  ];
+  for (const handle of handles) {
+    ctx.fillRect(handle.x - handleWidth / 2, handle.y - handleHeight / 2, handleWidth, handleHeight);
+    ctx.strokeRect(handle.x - handleWidth / 2, handle.y - handleHeight / 2, handleWidth, handleHeight);
+  }
   ctx.restore();
 }
 
@@ -1539,19 +3084,24 @@ function eventPointToImagePoint(canvas: HTMLCanvasElement, state: ScreenshotStat
   };
 }
 
-function imagePointToCanvasPoint(canvas: HTMLCanvasElement, state: ScreenshotState, point: { x: number; y: number }) {
-  return { x: point.x * canvas.width / state.width, y: point.y * canvas.height / state.height };
+function findAnnotationAtPoint(annotations: ScreenshotAnnotation[], point: { x: number; y: number }, displayScaleX = 1, displayScaleY = 1) {
+  return [...annotations].reverse().find((annotation) => annotationContainsPoint(annotation, point, displayScaleX, displayScaleY));
 }
 
-function findAnnotationAtPoint(annotations: ScreenshotAnnotation[], point: { x: number; y: number }) {
-  return [...annotations].reverse().find((annotation) => annotationContainsPoint(annotation, point));
-}
-
-function annotationContainsPoint(annotation: ScreenshotAnnotation, point: { x: number; y: number }) {
+function annotationContainsPoint(annotation: ScreenshotAnnotation, point: { x: number; y: number }, displayScaleX = 1, displayScaleY = 1) {
   if (annotation.kind === "text") return point.x >= annotation.x && point.x <= annotation.x + annotation.width && point.y >= annotation.y && point.y <= annotation.y + annotation.height;
   if (annotation.kind === "circle" || annotation.kind === "rectangle") return point.x >= annotation.x && point.x <= annotation.x + annotation.width && point.y >= annotation.y && point.y <= annotation.y + annotation.height;
-  if (annotation.kind === "arrow") return pointNearLine(point, { x: annotation.x, y: annotation.y }, { x: annotation.x + annotation.width, y: annotation.y + annotation.height }, 18);
-  return annotation.points.some((item) => Math.hypot(item.x - point.x, item.y - point.y) < 18);
+  const displayPoint = scalePoint(point, displayScaleX, displayScaleY);
+  if (annotation.kind === "arrow") {
+    return pointNearLine(displayPoint, scalePoint({ x: annotation.x, y: annotation.y }, displayScaleX, displayScaleY), scalePoint({ x: annotation.x + annotation.width, y: annotation.y + annotation.height }, displayScaleX, displayScaleY), 18);
+  }
+  const displayPoints = annotation.points.map((item) => scalePoint(item, displayScaleX, displayScaleY));
+  if (displayPoints.length === 1) return pointNearLine(displayPoint, displayPoints[0]!, displayPoints[0]!, 18);
+  return displayPoints.slice(1).some((end, index) => pointNearLine(displayPoint, displayPoints[index]!, end, 18));
+}
+
+function scalePoint(point: { x: number; y: number }, scaleX: number, scaleY: number) {
+  return { x: point.x * scaleX, y: point.y * scaleY };
 }
 
 function pointNearLine(point: { x: number; y: number }, start: { x: number; y: number }, end: { x: number; y: number }, tolerance: number) {
@@ -1562,10 +3112,22 @@ function pointNearLine(point: { x: number; y: number }, start: { x: number; y: n
   return Math.hypot(point.x - projection.x, point.y - projection.y) <= tolerance;
 }
 
-function pointOnResizeHandle(annotation: ScreenshotAnnotation, point: { x: number; y: number }) {
+function resizeHandleAtPoint(annotation: ScreenshotAnnotation, point: { x: number; y: number }, scaleX: number, scaleY: number): ResizeHandle | null {
   const bounds = annotationBounds(annotation);
-  const handle = { x: bounds.x + bounds.width, y: bounds.y + bounds.height };
-  return Math.abs(point.x - handle.x) <= 18 && Math.abs(point.y - handle.y) <= 18;
+  const handles: Array<{ handle: ResizeHandle; x: number; y: number }> = [
+    { handle: "nw", x: bounds.x, y: bounds.y },
+    { handle: "ne", x: bounds.x + bounds.width, y: bounds.y },
+    { handle: "se", x: bounds.x + bounds.width, y: bounds.y + bounds.height },
+    { handle: "sw", x: bounds.x, y: bounds.y + bounds.height },
+  ];
+  return handles
+    .map((handle) => ({
+      handle: handle.handle,
+      dx: Math.abs(point.x - handle.x) * scaleX,
+      dy: Math.abs(point.y - handle.y) * scaleY,
+    }))
+    .filter(({ dx, dy }) => dx <= 10 && dy <= 10)
+    .sort((a, b) => a.dx ** 2 + a.dy ** 2 - b.dx ** 2 - b.dy ** 2)[0]?.handle ?? null;
 }
 
 function moveAnnotation(annotation: ScreenshotAnnotation, dx: number, dy: number): ScreenshotAnnotation {
@@ -1573,28 +3135,72 @@ function moveAnnotation(annotation: ScreenshotAnnotation, dx: number, dy: number
   return { ...annotation, x: annotation.x + dx, y: annotation.y + dy };
 }
 
-function resizeAnnotation(annotation: ScreenshotAnnotation, scaleX: number, scaleY: number): ScreenshotAnnotation {
-  if (annotation.kind === "arrow") return { ...annotation, width: resizeSigned(annotation.width, scaleX), height: resizeSigned(annotation.height, scaleY) };
-  if (annotation.kind === "circle" || annotation.kind === "rectangle") return { ...annotation, width: Math.max(8, annotation.width * scaleX), height: Math.max(8, annotation.height * scaleY) };
-  if (annotation.kind === "text") {
-    const fontSize = Math.max(8, annotation.fontSize * Math.max(scaleX, scaleY));
-    return { ...annotation, fontSize, width: textAnnotationWidth(annotation.text, fontSize), height: textAnnotationHeight(fontSize) };
-  }
+function resizeAnnotationFromHandle(annotation: ScreenshotAnnotation, handle: ResizeHandle, dx: number, dy: number): ScreenshotAnnotation {
   const bounds = annotationBounds(annotation);
-  return {
-    ...annotation,
-    points: annotation.points.map((point) => ({
-      x: bounds.x + (point.x - bounds.x) * scaleX,
-      y: bounds.y + (point.y - bounds.y) * scaleY,
-    })),
+  const west = handle === "nw" || handle === "sw";
+  const north = handle === "nw" || handle === "ne";
+  const anchor = { x: west ? bounds.x + bounds.width : bounds.x, y: north ? bounds.y + bounds.height : bounds.y };
+  const dragged = {
+    x: (west ? bounds.x : bounds.x + bounds.width) + dx,
+    y: (north ? bounds.y : bounds.y + bounds.height) + dy,
   };
+
+  if (annotation.kind === "text") {
+    const originalVector = { x: west ? -bounds.width : bounds.width, y: north ? -bounds.height : bounds.height };
+    const desiredVector = { x: dragged.x - anchor.x, y: dragged.y - anchor.y };
+    const lengthSquared = originalVector.x ** 2 + originalVector.y ** 2;
+    const requestedScale = lengthSquared > 0 ? (desiredVector.x * originalVector.x + desiredVector.y * originalVector.y) / lengthSquared : 1;
+    const fontSize = Math.max(8, annotation.fontSize * requestedScale);
+    const geometry = textAnnotationGeometry(annotation.text, fontSize);
+    return {
+      ...annotation,
+      x: west ? anchor.x - geometry.width : anchor.x,
+      y: north ? anchor.y - geometry.height : anchor.y,
+      fontSize,
+      ...geometry,
+    };
+  }
+
+  const target = {
+    x: west ? Math.min(dragged.x, anchor.x - 8) : anchor.x,
+    y: north ? Math.min(dragged.y, anchor.y - 8) : anchor.y,
+    width: west ? anchor.x - Math.min(dragged.x, anchor.x - 8) : Math.max(8, dragged.x - anchor.x),
+    height: north ? anchor.y - Math.min(dragged.y, anchor.y - 8) : Math.max(8, dragged.y - anchor.y),
+  };
+  if (annotation.kind === "circle" || annotation.kind === "rectangle") return { ...annotation, ...target };
+
+  const sourcePoints = annotation.kind === "draw" ? annotation.points : [
+    { x: annotation.x, y: annotation.y },
+    { x: annotation.x + annotation.width, y: annotation.y + annotation.height },
+  ];
+  const sourceCorner = { x: west ? bounds.x : bounds.x + bounds.width, y: north ? bounds.y : bounds.y + bounds.height };
+  const sourceVector = { x: sourceCorner.x - anchor.x, y: sourceCorner.y - anchor.y };
+  const targetVector = {
+    x: clampedResizeVector(sourceVector.x, dragged.x - anchor.x, west ? -1 : 1),
+    y: clampedResizeVector(sourceVector.y, dragged.y - anchor.y, north ? -1 : 1),
+  };
+  const transformed = sourcePoints.map((point, index) => {
+    const order = sourcePoints.length > 1 ? index / (sourcePoints.length - 1) : 0;
+    const xScale = resizePointScale(point.x - anchor.x, sourceVector.x, point.y - anchor.y, sourceVector.y, order);
+    const yScale = resizePointScale(point.y - anchor.y, sourceVector.y, point.x - anchor.x, sourceVector.x, order);
+    return { x: anchor.x + xScale * targetVector.x, y: anchor.y + yScale * targetVector.y };
+  });
+  if (annotation.kind === "draw") return { ...annotation, points: transformed };
+  const [start, end] = transformed;
+  if (!start || !end) return annotation;
+  return { ...annotation, x: start.x, y: start.y, width: end.x - start.x, height: end.y - start.y };
 }
 
-function resizeAnnotationFromDelta(annotation: ScreenshotAnnotation, dx: number, dy: number): ScreenshotAnnotation {
-  const bounds = annotationBounds(annotation);
-  const scaleX = Math.max(0.2, (bounds.width + dx) / Math.max(1, bounds.width));
-  const scaleY = Math.max(0.2, (bounds.height + dy) / Math.max(1, bounds.height));
-  return resizeAnnotation(annotation, scaleX, scaleY);
+function clampedResizeVector(source: number, desired: number, fallbackSign: -1 | 1) {
+  if (source === 0 && desired === 0) return 0;
+  const sign = source === 0 ? desired === 0 ? fallbackSign : Math.sign(desired) : Math.sign(source);
+  return sign * Math.max(8, sign * desired);
+}
+
+function resizePointScale(primary: number, primaryVector: number, secondary: number, secondaryVector: number, fallback: number) {
+  if (primaryVector !== 0) return primary / primaryVector;
+  if (secondaryVector !== 0) return secondary / secondaryVector;
+  return fallback;
 }
 
 function annotationBounds(annotation: ScreenshotAnnotation) {
@@ -1613,12 +3219,6 @@ function annotationBounds(annotation: ScreenshotAnnotation) {
   return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
 }
 
-function resizeSigned(value: number, scale: number) {
-  const resized = value * scale;
-  if (Math.abs(resized) >= 8) return resized;
-  return resized < 0 ? -8 : 8;
-}
-
 function annotationLabel(annotation: ScreenshotAnnotation, index: number) {
   if (annotation.kind === "text") return `Text ${index + 1}: ${annotation.text}`;
   if (annotation.kind === "circle") return `Circle ${index + 1}`;
@@ -1627,12 +3227,21 @@ function annotationLabel(annotation: ScreenshotAnnotation, index: number) {
   return `Drawing ${index + 1}`;
 }
 
-function textAnnotationWidth(value: string, fontSize = 18) {
-  return Math.max(48, value.length * fontSize * 0.58 + 16);
-}
-
-function textAnnotationHeight(fontSize = 18) {
-  return fontSize + 12;
+function textAnnotationGeometry(value: string, fontSize = TEXT_BASE_FONT_SIZE) {
+  const lines = value.split("\n");
+  const scale = fontSize / TEXT_BASE_FONT_SIZE;
+  let context: CanvasRenderingContext2D | null = null;
+  try {
+    context = document.createElement("canvas").getContext("2d");
+  } catch {
+    context = null;
+  }
+  if (context) context.font = `700 ${TEXT_BASE_FONT_SIZE}px Inter, ui-sans-serif, system-ui, sans-serif`;
+  const longest = Math.max(0, ...lines.map((line) => context?.measureText(line).width ?? line.length * TEXT_BASE_FONT_SIZE * 0.58));
+  return {
+    width: Math.max(48, longest + 16) * scale,
+    height: Math.max(30, lines.length * TEXT_BASE_FONT_SIZE * 1.2 + 10) * scale,
+  };
 }
 
 function annotationId() {
@@ -1656,12 +3265,12 @@ function revokeRecording(state: RecordingState) {
 }
 
 async function blobToDataUrl(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(blob);
-  });
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+  }
+  return `data:${blob.type || "application/octet-stream"};base64,${window.btoa(binary)}`;
 }
 
 async function dataUrlToBlob(dataUrl: string, contentType: string) {
@@ -1836,8 +3445,21 @@ function animateIn(element: HTMLElement, from: gsap.TweenVars = {}) {
   gsap.fromTo(element, { autoAlpha: 0, ...from }, { autoAlpha: 1, y: 0, scale: 1, duration: 0.22, ease: "power2.out" });
 }
 
-function confirmRemoval(message: string) {
-  return typeof window.confirm === "function" ? window.confirm(message) : true;
+function clamp(value: number, min: number, max: number) {
+  return Math.min(Math.max(value, min), max);
+}
+
+function shieldWidgetEvents(root: HTMLElement) {
+  const eventTypes = ["pointerdown", "pointermove", "pointerup", "pointercancel", "gotpointercapture", "lostpointercapture", "mousedown", "mousemove", "mouseup", "click", "dblclick", "contextmenu", "touchstart", "touchmove", "touchend", "touchcancel"];
+  for (const type of eventTypes) {
+    root.addEventListener(type, (event) => {
+      event.stopPropagation();
+    });
+  }
+}
+
+function isEditableEventTarget(target: EventTarget | null) {
+  return target instanceof Element && Boolean(target.closest("input,textarea,select,[contenteditable]:not([contenteditable='false'])"));
 }
 
 function button(text: string, className: string, onClick?: () => void, type: "button" | "submit" = "button") {
@@ -1941,7 +3563,15 @@ function textIcon() {
 }
 
 function undoIcon() {
-  return svgIcon(["M9 7H4v5", "M4 12a8 8 0 1 0 3-6"]);
+  return svgIcon(["M9 7H4v5", "M4 12a8 8 0 1 0 8-8c-2.2 0-4.2.9-5.7 2.3"]);
+}
+
+function micIcon() {
+  return svgIcon(["M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3z", "M5 10v2a7 7 0 0 0 14 0v-2", "M12 19v3", "M8 22h8"]);
+}
+
+function micOffIcon() {
+  return svgIcon(["M4 4l16 16", "M9 9v3a3 3 0 0 0 5 2.2", "M15 9V6a3 3 0 0 0-5.1-2.1", "M5 10v2a7 7 0 0 0 10.8 5.9", "M19 10v2c0 1.1-.3 2.1-.7 3", "M12 19v3", "M8 22h8"]);
 }
 
 function checkIcon() {

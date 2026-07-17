@@ -31,10 +31,12 @@ sleep 10
 
 (cd aws/runtime-proxy && zip -q "$ZIP_FILE" lambda_function.py)
 
-ENV_VARS="FEETBAG_RUNTIME_BUCKET=${BUCKET},FEETBAG_ALLOWED_ORIGINS=${FEETBAG_ALLOWED_ORIGINS:-*}"
+ENV_VARS="FEETBAG_RUNTIME_BUCKET=${BUCKET}"
 if [[ -n "${FEETBAG_ACCESS_TOKEN:-}" ]]; then
   ENV_VARS="${ENV_VARS},FEETBAG_ACCESS_TOKEN=${FEETBAG_ACCESS_TOKEN}"
 fi
+
+CORS_CONFIG="$(node -e 'const origins = process.argv[1].split(",").map((value) => value.trim()).filter(Boolean); process.stdout.write(JSON.stringify({AllowOrigins: origins, AllowMethods: ["GET", "HEAD"], AllowHeaders: ["authorization", "content-type", "x-feetbag-token"], MaxAge: 300}));' "${FEETBAG_ALLOWED_ORIGINS:-*}")"
 
 if aws "${AWS_PROFILE_ARG[@]}" lambda get-function --function-name "$FUNCTION_NAME" >/dev/null 2>&1; then
   aws "${AWS_PROFILE_ARG[@]}" lambda update-function-code \
@@ -64,7 +66,11 @@ if ! aws "${AWS_PROFILE_ARG[@]}" lambda get-function-url-config --function-name 
   aws "${AWS_PROFILE_ARG[@]}" lambda create-function-url-config \
     --function-name "$FUNCTION_NAME" \
     --auth-type NONE \
-    --cors '{"AllowOrigins":["*"],"AllowMethods":["GET","HEAD"],"AllowHeaders":["authorization","content-type","x-feetbag-token"],"MaxAge":300}' >/dev/null
+    --cors "$CORS_CONFIG" >/dev/null
+else
+  aws "${AWS_PROFILE_ARG[@]}" lambda update-function-url-config \
+    --function-name "$FUNCTION_NAME" \
+    --cors "$CORS_CONFIG" >/dev/null
 fi
 
 aws "${AWS_PROFILE_ARG[@]}" lambda add-permission \
