@@ -12,7 +12,8 @@ artifact files.
 ## Grill Decisions
 
 - Local-only is the initial operating mode.
-- Package extraction/publishing is deferred until the initial version stabilizes.
+- The standalone package and hosted runtime are implemented; future releases
+  must preserve source-to-artifact traceability.
 - The primary output is one ZIP, not separate JSON/screenshot/recording files.
 - Reviewers can add as many element comment groups, screenshots, and recordings as needed.
 - Screenshot annotations are V1 scope and should move toward a Lightshot/Excalidraw-style editable layer model.
@@ -100,6 +101,33 @@ Implemented:
 - Userback-style page annotation overlay with a floating toolbar, save, and cancel.
 - Saved screenshots use a compact preview card with `Edit screenshot` to reopen the full-screen editor.
 - Inline annotation toolbar/list controls were removed from the feedback form.
+- Direct, multiline DOM text editing at screenshot canvas coordinates.
+- Double-click screenshot text editing with commit, cancel, deletion, and one-step undo behavior.
+- Direct recording text entry that remains in Text mode after placement.
+- Inline screenshot-note add/edit/cancel/remove controls with one active editor.
+- Excalidraw-style four-corner resize handles for text and geometric/freehand annotations.
+- Real-time move and resize previews whose held-pointer geometry matches the committed result.
+- Current-tab-preferred screenshot capture that hides Feetbag and flushes fresh video frames before drawing.
+- Recording annotations and live previews use document CSS-pixel coordinates and repaint against coalesced window scroll, including active draw/circle/rectangle/arrow/text gestures, retained shape endpoints, undo, backing-store scaling, and viewport resize behavior.
+- Recording `Select` mode with real-time move and shared four-corner resize behavior for draw, circle, rectangle, signed/degenerate arrow, and proportional multiline text annotations.
+- Recording text double-click editing, blank-to-delete, Escape cancellation/deselection, selected-annotation keyboard deletion, and one-step Undo boundaries.
+- Recording selection and transform previews remain page-pinned through scroll and correct at 0.5x/2x canvas backing scales; mobile controls wrap with a reachable 44px `Select` target.
+
+Recording page pinning is intentionally limited to window page coordinates. DOM element attachment, fixed/sticky element special-casing, nested scrollers, recording-annotation JSON persistence, and recording burn-in remain out of scope.
+
+### FW1A: Direct Text Editing
+
+Status: Implemented and accepted in local Chrome.
+
+Plan: `plans/phase-FW1A-direct-text-editing.md`.
+
+Automated verification covers deterministic multiline geometry and export,
+screenshot placement and editing semantics, recording placement, keyboard
+ownership, responsive editor positioning, inline screenshot notes, and removal
+of native prompt paths. A local Chrome walkthrough also covered multiline
+placement, double-click edit and Escape cancellation, recording placement,
+inline notes, screenshot composition, and ZIP inspection. That walkthrough
+found and fixed the canvas pointer-focus regression before acceptance.
 
 Acceptance:
 
@@ -121,7 +149,7 @@ Acceptance:
 
 ## Phase FW2 - Standalone Package Readiness
 
-Status: Deferred.
+Status: Implemented with release follow-up required.
 
 Goal: Prepare the stabilized widget for extraction and reuse outside this repo.
 
@@ -135,9 +163,54 @@ Scope:
 - Keep CSS self-contained via injected styles.
 - Add README examples for Vite, React, Next, and plain script usage.
 
+Current release state:
+
+- `@applauselab/feetbag@0.1.0` is published to GitHub Packages.
+- The live AWS staging channel and durable Lambda proxy are operational.
+- The root live loader and pinned `./runtime` export are implemented.
+- Source/package/runtime traceability must be restored before the next runtime
+  release because `0.1.0` was published from an uncommitted worktree.
+- See `docs/HANDOVER.md` and `docs/adr/0001-live-loader-and-pinned-runtime.md`.
+
+## Phase FW3 - Reliable Recording Audio
+
+Status: Workstreams A and B implemented locally; automated Workstream C complete, browser/release gates pending.
+
+Goal: Reliably capture microphone narration and browser-provided display audio
+in exported recordings, with deterministic mixing, visible source status,
+browser-compatible encoding, and complete failure cleanup.
+
+Plan: `plans/phase-FW3-reliable-recording-audio.md`.
+
+Scope:
+
+- Mix microphone and available display audio into one recorder audio track.
+- Enable the microphone by default with a live mute control.
+- Give each recording an owned capture and cleanup lifecycle.
+- Negotiate recorder formats and preserve content identity through ZIP export.
+- Add permission copy, timer, source indicators, and actionable errors.
+- Verify audible mixed output in a real Chromium browser before deployment.
+
+Local implementation and automated verification:
+
+- Recording sessions own dedicated display/microphone capture, mixed output, recorder data, and one idempotent cleanup path. The recorder uses the display video track directly because live annotations are not burned in.
+- Web Audio combines available display and microphone sources into exactly one recorder audio track; gain mute and explicit single-source/video-only fallbacks are covered.
+- Permission copy, startup guard, elapsed timer, source status, actionable failures, MIME-derived artifact identity, and additive schema-v1 audio metadata are implemented.
+- Browser-like tests cover source combinations, suspended-context resume/fallback, permission denial, gain mute, authoritative format identity, deferred cleanup exits, external display end during startup and recording, blocked restart while finalizing, recorder/startup errors, empty output, unmount, compatibility metadata, and combined comments/screenshot/multiple-recording ZIP export.
+- Local Chrome recorded known generated display and microphone tones through the real mixer and `MediaRecorder`; `ffprobe` confirmed VP9 video and a 48 kHz stereo Opus track in the exported WebM.
+- `bun run test`, `bun run typecheck`, `bun run build`, and `git diff --check` pass locally. Physical microphone/share-dialog audibility, committed provenance, deployment, and staging acceptance are not represented by this status.
+
+Acceptance:
+
+- A reviewer can hear narration and available display audio in preview and export.
+- Missing or denied audio sources degrade without losing the video recording.
+- Every recording exit path releases its media and audio resources.
+- The deployed runtime maps to committed, verified source.
+
 ## Verification
 
 - `bun test`
 - `bun run typecheck`
-- `bun --filter @app/web test src/features/feedback`
-- `bun --filter @app/web typecheck`
+- `bun run build`
+- `bun run demo`, followed by a real-browser manifest, runtime, trigger, and
+  dialog smoke test.

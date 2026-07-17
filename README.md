@@ -10,6 +10,7 @@ Add the ApplauseLab npm scope to your app's `.npmrc`:
 
 ```ini
 @applauselab:registry=https://npm.pkg.github.com
+//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}
 ```
 
 Install with your package manager:
@@ -136,21 +137,31 @@ export function FeedbackWidget() {
 }
 ```
 
-The reviewer collects element comments, screenshots, and screen-only recordings, then clicks `Export feedback`. The widget downloads one local `.zip` containing `feedback.json` plus captured screenshots and recordings.
+The reviewer collects element comments, screenshots, and screen recordings, then clicks `Export feedback`. The widget downloads one local `.zip` containing `feedback.json` plus captured screenshots and recordings.
 
-Reviewers can also click `Add screenshot`, choose `Full` or `Area`, grant browser screen-capture permission, annotate the capture with a floating toolbar, and save the marked-up screenshot into the feedback package. Saved screenshots show as previews with an `Edit screenshot` action that reopens the same full-screen editor. Host apps can provide a custom screenshot source with `screenshotProvider` if they already have capture tooling.
+Committed feedback is saved locally in IndexedDB and restored after route changes, widget remounts, refreshes, and browser restarts. Drafts are scoped by origin, project, environment, and review session. When a page carrying `feedbackSession` navigates to another page without that query parameter, Feetbag continues the active session draft. Export does not remove the draft; use the in-widget `Clear feedback` confirmation to delete it. Unfinished text fields and captures that are still in progress are not persisted. If browser storage is unavailable, Feetbag remains usable in memory and warns the reviewer to export before leaving.
 
-Recordings capture screen video without microphone or system audio. While recording, reviewers can draw, circle, rectangle, arrow, or add text; those live annotations are burned into the exported `.webm` when the browser supports canvas stream recording.
+Reviewers can also click `Add screenshot`, choose `Entire surface` or `Area`, grant browser screen-capture permission, annotate the capture with a floating toolbar, and save the marked-up screenshot into the feedback package. `Entire surface` means all of the surface selected in the browser share dialog, normally `Current Tab`; it does not guarantee a monitor-wide screenshot. Browser-controlled window or screen capture may include browser UI, which Feetbag cannot suppress. Saved screenshots show as previews with an `Edit screenshot` action that reopens the same full-screen editor. Host apps can provide a custom screenshot source with `screenshotProvider` if they already have capture tooling.
+
+Starting a recording first shows in-widget permission copy, then asks for a new screen share and microphone access. Each recording owns that capture rather than reusing a screenshot share. Current Chromium uses Web Audio to mix browser-provided display audio and microphone narration into one recorder audio track; microphone denial and unavailable display audio degrade to the remaining source or video-only. The toolbar shows elapsed time and separate microphone/display-audio status, and microphone mute changes the mix gain without ending microphone capture.
+
+Feetbag prefers WebM with Opus and falls back to another `MediaRecorder` format supported by the browser. After recording stops, preview, download, JSON metadata, and ZIP paths use the container identity reported by the recorder or its chunks; output with an unknown identity is rejected instead of being mislabeled. Primary recording previews are audible; navigation thumbnails are muted. This mixed-audio implementation is covered by browser-like automation but still requires real-Chromium audibility acceptance before release. Non-Chromium behavior is capability-based rather than guaranteed.
+
+While recording, reviewers can draw, circle, rectangle, arrow, or add text to the live overlay. `Navigate` leaves the page interactive for scrolling and host controls; `Select` enables canvas selection, movement, four-corner resizing, text editing, keyboard deletion, and Escape deselection without stopping the recording. Move and resize previews update continuously and each completed manipulation is one Undo step. Double-click selected-mode text to edit it in place; blank text deletes the annotation and Escape cancels the edit.
+
+Recording annotations are pinned to window page coordinates: a mark made over page content scrolls out of the viewport and returns with that content, while marks made at different document positions remain independent. The overlay canvas and toolbar remain fixed to the viewport, and selections, active transforms, drawing/shape previews, and text editors stay aligned while the window scrolls. Scrolling alone does not mutate annotation geometry.
+
+Recording annotations guide the live session only. DOM element attachment, special handling for fixed or sticky elements, nested scrolling containers, annotation persistence in JSON, and annotation burn-in to exported recordings are out of scope.
 
 The JSON includes:
 
 - `page.route`, `page.pathname`, `page.search`, `page.title`, and `url` so you can navigate back to the exact screen.
-- `elementComments`, grouped by selected element, with multiple comments per element.
+- `elementComments`, grouped by selected element and capture page, with multiple comments per element.
 - Human-readable element context: accessible label, role, id/class/name/placeholder, nearby text, ancestors, viewport rectangle, scroll offset, and a screenshot hint.
-- `screenshots` metadata when screenshots are captured: filenames, dimensions, byte size, content type, annotation flag, annotation count, notes, and full annotation layer data.
-- `recordings` metadata when recordings are captured: filenames, content type, byte size, duration, and creation time.
+- `screenshots` metadata when screenshots are captured: filenames, dimensions, byte size, content type, annotation flag, annotation count, notes, capture-page context, and full annotation layer data.
+- `recordings` metadata when recordings are captured: filenames, content type/MIME type, byte size, duration, creation time, start/end page context, and the microphone/display audio sources actually connected to the recorder output.
 
-Browsers do not allow silent screenshots from arbitrary pages. Screenshot capture is explicit and permission-gated.
+Browsers do not allow silent screenshots or recordings from arbitrary pages. Visual capture is explicit and permission-gated, and screen capture requires HTTPS except on `localhost`. Display audio depends on browser support, the selected surface, and the share-dialog audio choice.
 
 ## Development
 
@@ -162,5 +173,7 @@ Browsers do not allow silent screenshots from arbitrary pages. Screenshot captur
 
 ## Planning
 
+- `docs/HANDOVER.md` is the current operational handover and next-session entry point.
+- `docs/adr/0001-live-loader-and-pinned-runtime.md` records the package/runtime deployment architecture.
 - `docs/PHASES.md` tracks Feetbag phases and extraction readiness.
 - `docs/BACKLOG.md` tracks product backlog and deferred ideas.
