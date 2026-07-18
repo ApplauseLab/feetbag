@@ -4,6 +4,74 @@ import { openFeedbackDraft } from "../src/draft-store";
 import { TestAudioContext, TestMediaStream, TestMediaStreamTrack } from "./setup";
 
 describe("mountFeedbackWidget", () => {
+  it("uses brand typography for actions while keeping body copy sans-serif", () => {
+    const widget = mountFeedbackWidget({ projectKey: "brand-typography" });
+    clickButton("Feetbag");
+
+    expect(getComputedStyle(buttonWithLabel("Add screenshot")).fontFamily).toContain("AFW JetBrains Mono");
+    expect(getComputedStyle(document.querySelector<HTMLElement>(".afw-root")!).fontFamily).not.toContain("AFW JetBrains Mono");
+    expect(Array.from(document.querySelectorAll("style")).some((style) => style.textContent?.includes("fonts.gstatic.com/s/jetbrainsmono"))).toBe(true);
+    widget.unmount();
+  });
+
+  it("keeps selected-element fields compact despite host label spacing", () => {
+    const hostStyle = document.createElement("style");
+    hostStyle.textContent = "label { margin-block: 40px; }";
+    document.head.append(hostStyle);
+    const target = document.createElement("button");
+    target.textContent = "Select me";
+    document.body.append(target);
+    const widget = mountFeedbackWidget({ projectKey: "compact-element-comment" });
+
+    try {
+      clickButton("Feetbag");
+      clickButton("Add element");
+      target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      const box = document.querySelector<HTMLElement>(".afw-element-box")!;
+      const label = box.querySelector("label")!;
+      expect(getComputedStyle(box).display).toBe("grid");
+      expect(getComputedStyle(box).gap).toBe("8px");
+      expect(getComputedStyle(label).marginTop).toBe("0px");
+      expect(getComputedStyle(label).marginBottom).toBe("0px");
+    } finally {
+      widget.unmount();
+      hostStyle.remove();
+      target.remove();
+    }
+  });
+
+  it("shows screenshot capture choices without instructional copy", () => {
+    const widget = mountFeedbackWidget({ projectKey: "compact-capture-choices" });
+    clickButton("Feetbag");
+    clickButton("Add screenshot");
+
+    expect(document.querySelector(".afw-capture-choice")).not.toBeNull();
+    expect(document.querySelector(".afw-root")?.textContent).not.toContain("Entire surface captures all of the surface");
+    widget.unmount();
+  });
+
+  it("keeps screenshot and recording choices mutually exclusive and toggleable", () => {
+    const widget = mountFeedbackWidget({ projectKey: "exclusive-capture-choices" });
+    clickButton("Feetbag");
+
+    clickButton("Add screenshot");
+    expect(hasButton("Entire selected surface")).toBe(true);
+    expect(hasButton("Share and record")).toBe(false);
+
+    clickButton("Add recording");
+    expect(hasButton("Entire selected surface")).toBe(false);
+    expect(hasButton("Share and record")).toBe(true);
+
+    clickButton("Add recording");
+    expect(hasButton("Share and record")).toBe(false);
+
+    clickButton("Add screenshot");
+    expect(hasButton("Entire selected surface")).toBe(true);
+    clickButton("Add screenshot");
+    expect(hasButton("Entire selected surface")).toBe(false);
+    widget.unmount();
+  });
+
   it("does not leak widget compatibility events to host handlers while preserving local delivery", () => {
     const eventTypes = ["click", "gotpointercapture", "lostpointercapture", "mousemove", "touchmove", "touchcancel"] as const;
     const leaked: string[] = [];
@@ -258,6 +326,38 @@ describe("mountFeedbackWidget", () => {
     widget.unmount();
   });
 
+  it("shows captured elements as tabs with one active detail card", () => {
+    const first = document.createElement("button");
+    first.textContent = "First target";
+    const second = document.createElement("button");
+    second.textContent = "Second target";
+    document.body.append(first, second);
+    const widget = mountFeedbackWidget({ projectKey: "element-tabs" });
+    clickButton("Feetbag");
+
+    clickButton("Add element");
+    first.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    setValue("#feedback-element-comment", "First target feedback");
+    clickButton("Add comment");
+    clickButton("Add element");
+    second.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    setValue("#feedback-element-comment", "Second target feedback");
+    clickButton("Add comment");
+
+    expect(buttonLabels()).toContain("Element 1");
+    expect(buttonLabels()).toContain("Element 2");
+    expect(document.querySelectorAll(".afw-element-detail")).toHaveLength(1);
+    expect(document.querySelector(".afw-element-detail")?.textContent).toContain("Second target feedback");
+    expect(document.querySelector(".afw-element-detail")?.textContent).not.toContain("First target feedback");
+
+    clickButton("Element 2");
+    expect(document.querySelector(".afw-element-detail")?.textContent).toContain("First target feedback");
+    expect(document.querySelectorAll(".afw-element-detail")).toHaveLength(1);
+    widget.unmount();
+    first.remove();
+    second.remove();
+  });
+
   it("snapshots selected-element pages and keeps comments grouped by page", async () => {
     window.history.pushState(null, "", "/catalog/first");
     const target = document.createElement("button");
@@ -349,6 +449,7 @@ describe("mountFeedbackWidget", () => {
     expect(String(widgetDisplayDuringCapture)).toBe("none");
     expect(buttonLabels()).toContain("Rectangle");
     expect(buttonLabels()).toContain("Arrow");
+    expect(buttonWithLabel("Undo").querySelector("svg")?.getAttribute("data-lucide")).toBe("undo-2");
     clickButton("Save");
     await waitUntil(() => hasButton("Download screenshot"));
     expect(buttonLabels()).toContain("Edit screenshot");
@@ -431,7 +532,6 @@ describe("mountFeedbackWidget", () => {
     try {
       clickButton("Feetbag");
       clickButton("Add screenshot");
-      expect(document.querySelector(".afw-box")?.textContent).toContain("Current Tab");
       clickButton("Entire selected surface");
       await waitUntil(() => hasButton("Save"));
 
@@ -2278,7 +2378,7 @@ describe("mountFeedbackWidget", () => {
     clickButton("Feetbag");
     clickButton("Add recording");
     expect(document.querySelector<HTMLElement>(".afw-root")?.style.display).toBe("");
-    expect(document.querySelector(".afw-panel")?.textContent).toContain("Before recording");
+    expect(buttonLabels()).toContain("Share and record");
 
     clickButton("Share and record");
     await waitUntil(() => hasButton("Stop recording"));
@@ -2686,7 +2786,7 @@ describe("mountFeedbackWidget", () => {
     harness.restore();
   });
 
-  it("shows permission copy and guards duplicate recording startup", async () => {
+  it("shows a compact confirmation and guards duplicate recording startup", async () => {
     let resolveDisplay!: (stream: MediaStream) => void;
     let displayCalls = 0;
     const display = new TestMediaStream([new TestMediaStreamTrack("video")]);
@@ -2701,7 +2801,12 @@ describe("mountFeedbackWidget", () => {
     const widget = mountFeedbackWidget({ projectKey: "guard" });
     clickButton("Feetbag");
     clickButton("Add recording");
-    expect(document.querySelector(".afw-panel")?.textContent).toContain("use your microphone");
+    expect(buttonLabels()).toContain("Share and record");
+    expect(document.querySelector(".afw-recording-choice")).not.toBeNull();
+    expect(buttonWithLabel("Share and record").querySelector("svg")?.getAttribute("data-lucide")).toBe("video");
+    expect(buttonWithLabel("Back").querySelector("svg")?.getAttribute("data-lucide")).toBe("arrow-left");
+    expect(document.querySelector(".afw-panel")?.textContent).not.toContain("Before recording");
+    expect(document.querySelector(".afw-panel")?.textContent).not.toContain("use your microphone");
     clickButton("Share and record");
     clickButton("Starting...");
     expect(displayCalls).toBe(1);
@@ -2722,6 +2827,24 @@ describe("mountFeedbackWidget", () => {
     expect(document.body.textContent).toContain("Display audio shared");
     clickButton("Stop recording");
     await waitUntil(() => document.body.textContent?.includes("1 recording") ?? false);
+    widget.unmount();
+    harness.restore();
+  });
+
+  it("preserves recording players and playback position across unrelated rerenders", async () => {
+    const harness = installRecordingHarness();
+    const widget = await openRecording();
+    clickButton("Stop recording");
+    await waitUntil(() => document.body.textContent?.includes("1 recording") ?? false);
+    const player = document.querySelector<HTMLVideoElement>("video.afw-video")!;
+    const thumbnail = document.querySelector<HTMLVideoElement>("video.afw-recording-thumb")!;
+    player.currentTime = 5;
+
+    clickButton("Add screenshot");
+
+    expect(document.querySelector("video.afw-video")).toBe(player);
+    expect(document.querySelector("video.afw-recording-thumb")).toBe(thumbnail);
+    expect(document.querySelector<HTMLVideoElement>("video.afw-video")?.currentTime).toBe(5);
     widget.unmount();
     harness.restore();
   });

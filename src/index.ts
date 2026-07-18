@@ -1,4 +1,25 @@
 import { gsap } from "gsap";
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  Camera,
+  Check,
+  ChevronRight,
+  Circle,
+  Download,
+  Mic,
+  MicOff,
+  Monitor,
+  MousePointer2,
+  Pencil,
+  RectangleHorizontal,
+  Scan,
+  Square,
+  Trash2,
+  Type,
+  Undo2,
+  Video,
+} from "lucide";
 import { FeedbackDraftConflictError, openFeedbackDraft, type FeedbackDraftStore } from "./draft-store";
 
 export type FeedbackType = "bug" | "ux_feedback" | "feature_request" | "question";
@@ -308,9 +329,11 @@ interface ElementPickerOptions {
 }
 
 const styles = `
+@font-face{font-family:"AFW JetBrains Mono";src:local("JetBrains Mono"),url("https://fonts.gstatic.com/s/jetbrainsmono/v24/tDbv2o-flEEny0FZhsfKu5WU4zr3E_BX0PnT8RD8yKwBNntkaToggR7BYRbKPxDcwg.woff2") format("woff2");font-style:normal;font-weight:400 800;font-display:swap}
 .afw-root{position:fixed;right:20px;bottom:20px;z-index:2147483647;display:flex;flex-direction:column;align-items:flex-end;font:14px/1.4 Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#171717}
 .afw-root *{box-sizing:border-box}
 .afw-trigger,.afw-button{border:0;border-radius:999px;background:#171717;color:white;cursor:pointer;font:inherit;font-weight:700;box-shadow:0 12px 28px rgba(0,0,0,.22)}
+.afw-trigger,.afw-button,.afw-recording-toolbar-handle,.afw-recording-timer,.afw-route,.afw-action-copy-label,.afw-selection-help{font-family:"AFW JetBrains Mono","JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace}
 .afw-trigger{padding:14px 18px}.afw-button{padding:10px 14px}.afw-button.secondary{border:1px solid #d4d4d4;background:white;color:#171717;box-shadow:none}.afw-button.ghost{background:transparent;color:#525252;box-shadow:none}.afw-button:disabled{cursor:not-allowed;opacity:.5}
 .afw-sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}.afw-action-icon{width:22px;height:22px;display:block;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.afw-primary-actions .afw-icon-button{min-height:54px;padding:12px}
 .afw-panel{position:relative;width:min(440px,calc(100vw - 32px));max-height:calc(100vh - 96px);overflow:auto;margin-bottom:12px;border:1px solid #e5e5e5;border-radius:24px;background:white;box-shadow:0 24px 60px rgba(0,0,0,.25)}
@@ -323,6 +346,7 @@ const styles = `
 .afw-action-copy{display:grid;gap:8px;place-items:center;text-align:center}.afw-action-copy-label{font-size:12px;line-height:1.1;text-transform:uppercase;letter-spacing:.08em}.afw-primary-actions .afw-icon-button{min-height:76px;border-radius:26px!important}.afw-screenshot-tabs .afw-screenshot-tab{display:grid;place-items:center;border:1px solid #d4d4d4!important;background:#fff!important;color:#171717!important;box-shadow:none!important}.afw-screenshot-tabs .afw-screenshot-tab:not(.secondary){border-color:#171717!important;box-shadow:inset 0 0 0 1px #171717!important}.afw-screenshot-tabs .afw-action-icon{width:20px;height:20px}.afw-recording-thumb{display:block;width:100%;height:100%;border-radius:13px;object-fit:cover;background:#111}
 .afw-screenshot-wrap{display:grid;place-items:center;height:220px;max-height:30vh;background:#111}.afw-screenshot{width:100%;height:100%;object-fit:contain}
 .afw-recording-notice{display:grid;gap:9px}.afw-recording-status{display:flex;gap:8px;align-items:center;white-space:nowrap}.afw-recording-error{border-color:#fecaca;background:#fef2f2;color:#991b1b}.afw-recording-timer{font-variant-numeric:tabular-nums;font-weight:800}
+.afw-field label{margin:0}.afw-element-box{display:grid;gap:8px}.afw-capture-box{padding:8px}.afw-capture-box .afw-capture-choice{gap:8px}.afw-capture-box .afw-button{min-height:76px}.afw-recording-choice{grid-template-columns:repeat(2,minmax(0,1fr))}
 @media (max-width:520px){.afw-root{right:12px;bottom:12px}.afw-row{grid-template-columns:1fr}.afw-panel{width:calc(100vw - 24px)}.afw-recording-annotation-toolbar{width:calc(100vw - 16px);bottom:calc(8px + env(safe-area-inset-bottom));max-height:calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom))}.afw-recording-annotation-toolbar .afw-button,.afw-recording-toolbar-handle{min-width:44px;min-height:44px}}
 `;
 
@@ -360,6 +384,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   let lastExportSnapshot: FeedbackExportSnapshot | null = null;
   let addingCommentIndex: number | null = null;
   let editingComment: { readonly elementIndex: number; readonly commentIndex: number } | null = null;
+  let activeElementCommentIndex = 0;
   let screenshotNoteEditor: { readonly screenshotId: string; readonly noteIndex: number | null } | null = null;
   let replacingElementIndex: number | null = null;
   let showScreenshotChoices = false;
@@ -372,6 +397,8 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   let panelOpenRendered = false;
   const teardownController = new AbortController();
   const screenshotCaptureOwner = {};
+  const recordingPlayers = new Map<string, HTMLVideoElement>();
+  const recordingThumbnails = new Map<string, HTMLVideoElement>();
 
   const style = document.createElement("style");
   style.textContent = styles;
@@ -470,6 +497,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
       actionIconButton("Add element", cursorIcon(), () => startSelecting()),
       actionIconButton("Add screenshot", screenshotIcon(), () => {
         showScreenshotChoices = !showScreenshotChoices;
+        recordingPrompt = false;
         render();
       }),
       recordingAction,
@@ -479,28 +507,30 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   function showRecordingPermission() {
     if (recording || recordingStarting || recordingSession) return;
     recordingError = null;
-    recordingPrompt = true;
+    recordingPrompt = !recordingPrompt;
+    showScreenshotChoices = false;
     render();
   }
 
   function recordingPermissionBox() {
-    return node("div", { className: "afw-box afw-recording-notice" }, [
-      node("strong", { text: "Before recording" }),
-      node("div", { text: "Feetbag will ask you to share a screen and use your microphone. Display audio is captured only when the browser and selected share surface provide it." }),
-      node("div", { className: "afw-actions" }, [
-        button(recordingStarting ? "Starting..." : "Share and record", "afw-button", () => void startRecording()),
-        button("Cancel", "afw-button ghost", () => {
+    const share = iconTextButton(recordingStarting ? "Starting..." : "Share and record", recordingIcon(), "afw-button secondary", () => void startRecording());
+    share.disabled = recordingStarting;
+    const box = node("div", { className: "afw-box afw-glass afw-capture-box" }, [
+      node("div", { className: "afw-capture-choice afw-recording-choice" }, [
+        share,
+        iconTextButton("Back", backIcon(), "afw-button ghost", () => {
           if (recordingStarting) return;
           recordingPrompt = false;
           render();
         }),
       ]),
     ]);
+    animateIn(box, { y: -8, scale: 0.99 });
+    return box;
   }
 
   function screenshotChoiceBox() {
-    const box = node("div", { className: "afw-box afw-glass" }, [
-      node("div", { className: "afw-small", text: "Entire surface captures all of the surface you select, normally Current Tab; it does not guarantee a monitor-wide screenshot. Browser-controlled window or screen choices may include browser UI." }),
+    const box = node("div", { className: "afw-box afw-glass afw-capture-box" }, [
       node("div", { className: "afw-capture-choice" }, [
         iconTextButton("Entire surface", monitorIcon(), "afw-button secondary", () => void captureScreenshot("full"), "Entire selected surface"),
         iconTextButton("Area", selectionIcon(), "afw-button secondary", () => void captureScreenshot("selection"), "Selected area"),
@@ -535,8 +565,8 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   function elementBox() {
     if (!selectedElement) return node("div");
     const element = selectedElement;
-    const comment = textarea("feedback-element-comment", "Comment for this element", "What is confusing, broken, or requested for this element?", false);
-    return node("div", { className: "afw-box" }, [
+    const comment = textarea("feedback-element-comment", "Comment for this element", "", false);
+    return node("div", { className: "afw-box afw-element-box" }, [
       node("strong", { text: "Selected area" }),
       node("div", { className: "afw-small", text: elementDisplayName(element) }),
       comment.field,
@@ -545,6 +575,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
           const value = comment.control.value.trim();
           if (!value) return;
           elementComments = addCommentForElement(elementComments, element, selectedElementPage ?? pageContext(), value);
+          activeElementCommentIndex = elementComments.findIndex((item) => samePage(item.page, selectedElementPage ?? pageContext()) && sameElement(item.element, element));
           selectedElement = null;
           selectedElementPage = null;
           commitFeedback();
@@ -560,9 +591,13 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
 
   function commentsBox() {
     const totalComments = elementComments.reduce((sum, item) => sum + item.comments.length, 0);
+    const activeIndex = clamp(activeElementCommentIndex, 0, elementComments.length - 1);
+    const item = elementComments[activeIndex];
+    if (!item) return node("div");
     return node("div", { className: "afw-comments" }, [
       node("strong", { text: `${totalComments} comment${totalComments === 1 ? "" : "s"} on ${elementComments.length} element${elementComments.length === 1 ? "" : "s"}` }),
-      ...elementComments.map((item, index) => node("div", { className: "afw-comment" }, [
+      elementCommentTabs(activeIndex),
+      node("div", { className: "afw-comment afw-element-detail" }, [
         node("div", { className: "afw-comment-head" }, [
           node("div", { className: "afw-comment-title" }, [
             node("strong", { text: elementDisplayName(item.element) }),
@@ -570,23 +605,55 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
           ]),
           node("div", { className: "afw-comment-actions" }, [
             button("Add", "afw-button secondary", () => {
-              addingCommentIndex = index;
+              addingCommentIndex = activeIndex;
               editingComment = null;
               render();
             }),
-            button("Change area", "afw-button ghost", () => startSelecting(index)),
+            button("Change area", "afw-button ghost", () => startSelecting(activeIndex)),
             button("Remove area", "afw-button ghost", () => {
-              elementComments = elementComments.filter((_, itemIndex) => itemIndex !== index);
+              elementComments = elementComments.filter((_, itemIndex) => itemIndex !== activeIndex);
+              activeElementCommentIndex = Math.max(0, Math.min(activeIndex, elementComments.length - 1));
               addingCommentIndex = null;
               editingComment = null;
               commitFeedback();
             }),
           ]),
         ]),
-        ...item.comments.map((comment, commentIndex) => commentEditor(index, commentIndex, comment)),
-        ...(addingCommentIndex === index ? [addCommentEditor(index)] : []),
-      ])),
+        ...item.comments.map((comment, commentIndex) => commentEditor(activeIndex, commentIndex, comment)),
+        ...(addingCommentIndex === activeIndex ? [addCommentEditor(activeIndex)] : []),
+      ]),
     ]);
+  }
+
+  function elementCommentTabs(activeIndex: number) {
+    const maxVisible = 5;
+    return node("div", { className: "afw-screenshot-tabs afw-element-tabs" }, [
+      ...elementComments.slice(0, maxVisible).map((item, index) => {
+        const tab = button(String(index + 1), index === activeIndex ? "afw-button afw-screenshot-tab afw-element-tab" : "afw-button secondary afw-screenshot-tab afw-element-tab", () => {
+          if (activeElementCommentIndex === index) return;
+          activeElementCommentIndex = index;
+          addingCommentIndex = null;
+          editingComment = null;
+          render();
+        });
+        const label = `Element ${index + 1}`;
+        tab.setAttribute("aria-label", label);
+        tab.title = elementDisplayName(item.element);
+        return tab;
+      }),
+      ...(elementComments.length > maxVisible ? [moreElementCommentsButton(activeIndex, maxVisible)] : []),
+    ]);
+  }
+
+  function moreElementCommentsButton(activeIndex: number, maxVisible: number) {
+    const more = iconButton(`${elementComments.length - maxVisible} more elements`, chevronIcon(), () => {
+      activeElementCommentIndex = activeIndex >= maxVisible ? (activeIndex + 1) % elementComments.length : maxVisible;
+      addingCommentIndex = null;
+      editingComment = null;
+      render();
+    });
+    more.className = "afw-button secondary afw-icon-button afw-screenshot-tab afw-screenshot-more afw-element-tab";
+    return more;
   }
 
   function addCommentEditor(elementIndex: number) {
@@ -622,6 +689,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
           }),
           button("Remove", "afw-button ghost", () => {
             elementComments = removeElementComment(elementComments, elementIndex, commentIndex);
+            activeElementCommentIndex = Math.max(0, Math.min(activeElementCommentIndex, elementComments.length - 1));
             editingComment = null;
             commitFeedback();
           }),
@@ -646,6 +714,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
         }),
         button("Remove", "afw-button ghost", () => {
           elementComments = removeElementComment(elementComments, elementIndex, commentIndex);
+          activeElementCommentIndex = Math.max(0, Math.min(activeElementCommentIndex, elementComments.length - 1));
           editingComment = null;
           commitFeedback();
         }),
@@ -829,12 +898,16 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
 
   function recordingThumbnailButton(state: RecordingState, label: string, onClick: () => void) {
     const tab = button("", "afw-button secondary afw-icon-button afw-screenshot-tab afw-recording-tab", onClick);
-    const video = document.createElement("video");
-    video.className = "afw-recording-thumb";
-    video.src = state.url;
-    video.muted = true;
-    video.playsInline = true;
-    video.preload = "metadata";
+    let video = recordingThumbnails.get(state.id);
+    if (!video) {
+      video = document.createElement("video");
+      video.className = "afw-recording-thumb";
+      video.src = state.url;
+      video.muted = true;
+      video.playsInline = true;
+      video.preload = "metadata";
+      recordingThumbnails.set(state.id, video);
+    }
     tab.setAttribute("aria-label", label);
     tab.title = label;
     tab.append(video, node("span", { className: "afw-sr-only", text: label }));
@@ -842,12 +915,16 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   }
 
   function recordingBox(state: RecordingState, index: number) {
-    const video = document.createElement("video");
-    video.className = "afw-video";
-    video.controls = true;
-    video.muted = false;
-    video.playsInline = true;
-    video.src = state.url;
+    let video = recordingPlayers.get(state.id);
+    if (!video) {
+      video = document.createElement("video");
+      video.className = "afw-video";
+      video.controls = true;
+      video.muted = false;
+      video.playsInline = true;
+      video.src = state.url;
+      recordingPlayers.set(state.id, video);
+    }
     return node("div", { className: "afw-comment" }, [
       node("div", { className: "afw-comment-head" }, [
         node("div", { className: "afw-comment-title" }, [
@@ -857,6 +934,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
         node("div", { className: "afw-comment-actions" }, [
           button("Download", "afw-button ghost", () => downloadRecording(state)),
           button("Remove", "afw-button ghost", () => {
+            releaseRecordingMedia(state.id);
             revokeRecording(state);
             recordingStates = recordingStates.filter((item) => item.id !== state.id);
             activeRecordingId = recordingStates[0]?.id ?? null;
@@ -868,8 +946,20 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     ]);
   }
 
+  function releaseRecordingMedia(id: string) {
+    recordingPlayers.delete(id);
+    recordingThumbnails.delete(id);
+  }
+
+  function releaseAllRecordingMedia() {
+    recordingPlayers.clear();
+    recordingThumbnails.clear();
+  }
+
   function startSelecting(replaceIndex: number | null = null) {
     stopPicker?.();
+    showScreenshotChoices = false;
+    recordingPrompt = false;
     replacingElementIndex = replaceIndex;
     selecting = true;
     open = false;
@@ -1468,6 +1558,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
       return;
     }
     recordingStates.forEach(revokeRecording);
+    releaseAllRecordingMedia();
     screenshotStates.forEach(revokeScreenshot);
     elementComments = [];
     recordingStates = [];
@@ -1496,6 +1587,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
       if (recordingSession) requestRecordingStop(recordingSession, true);
       releaseSharedScreenCapture(screenshotCaptureOwner);
       recordingStates.forEach(revokeRecording);
+      releaseAllRecordingMedia();
       screenshotStates.forEach(revokeScreenshot);
       root.remove();
       style.remove();
@@ -3499,94 +3591,99 @@ function actionIconButton(label: string, icon: SVGSVGElement, onClick?: () => vo
 }
 
 function screenshotIcon() {
-  return svgIcon(["M4 7h4l2-3h4l2 3h4v13H4z", "M9 13a3 3 0 1 0 6 0a3 3 0 0 0-6 0"]);
+  return lucideIcon("camera", Camera);
 }
 
 function recordingIcon() {
-  return svgIcon(["M4 7h11v10H4z", "M15 11l5-3v8l-5-3z"]);
+  return lucideIcon("video", Video);
 }
 
 function stopIcon() {
-  return svgIcon(["M7 7h10v10H7z"]);
+  return lucideIcon("square", Square);
 }
 
 function monitorIcon() {
-  return svgIcon(["M3 5h18v12H3z", "M8 21h8", "M12 17v4"]);
+  return lucideIcon("monitor", Monitor);
 }
 
 function selectionIcon() {
-  return svgIcon(["M4 8V4h4", "M16 4h4v4", "M20 16v4h-4", "M8 20H4v-4", "M9 9h6v6H9z"]);
+  return lucideIcon("scan", Scan);
 }
 
 function backIcon() {
-  return svgIcon(["M15 6l-6 6l6 6", "M9 12h11"]);
+  return lucideIcon("arrow-left", ArrowLeft);
 }
 
 function editIcon() {
-  return svgIcon(["M4 20h4l11-11a2 2 0 0 0-4-4L4 16z", "M13 6l5 5"]);
+  return lucideIcon("pencil", Pencil);
 }
 
 function downloadIcon() {
-  return svgIcon(["M12 3v12", "M7 10l5 5l5-5", "M5 21h14"]);
+  return lucideIcon("download", Download);
 }
 
 function trashIcon() {
-  return svgIcon(["M4 7h16", "M10 11v6", "M14 11v6", "M6 7l1 14h10l1-14", "M9 7V4h6v3"]);
+  return lucideIcon("trash-2", Trash2);
 }
 
 function chevronIcon() {
-  return svgIcon(["M9 6l6 6l-6 6"]);
+  return lucideIcon("chevron-right", ChevronRight);
 }
 
 function cursorIcon() {
-  return svgIcon(["M5 3l10 9l-5 1l-2 5z"]);
+  return lucideIcon("mouse-pointer-2", MousePointer2);
 }
 
 function pencilIcon() {
-  return svgIcon(["M4 20l4-1l11-11a2 2 0 0 0-3-3L5 16z"]);
+  return lucideIcon("pencil", Pencil);
 }
 
 function circleIcon() {
-  return svgIcon(["M12 4a8 8 0 1 0 0 16a8 8 0 0 0 0-16"]);
+  return lucideIcon("circle", Circle);
 }
 
 function rectangleIcon() {
-  return svgIcon(["M4 6h16v12H4z"]);
+  return lucideIcon("rectangle-horizontal", RectangleHorizontal);
 }
 
 function arrowIcon() {
-  return svgIcon(["M5 19L19 5", "M11 5h8v8"]);
+  return lucideIcon("arrow-up-right", ArrowUpRight);
 }
 
 function textIcon() {
-  return svgIcon(["M5 5h14", "M12 5v14", "M9 19h6"]);
+  return lucideIcon("type", Type);
 }
 
 function undoIcon() {
-  return svgIcon(["M9 7H4v5", "M4 12a8 8 0 1 0 8-8c-2.2 0-4.2.9-5.7 2.3"]);
+  return lucideIcon("undo-2", Undo2);
 }
 
 function micIcon() {
-  return svgIcon(["M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3z", "M5 10v2a7 7 0 0 0 14 0v-2", "M12 19v3", "M8 22h8"]);
+  return lucideIcon("mic", Mic);
 }
 
 function micOffIcon() {
-  return svgIcon(["M4 4l16 16", "M9 9v3a3 3 0 0 0 5 2.2", "M15 9V6a3 3 0 0 0-5.1-2.1", "M5 10v2a7 7 0 0 0 10.8 5.9", "M19 10v2c0 1.1-.3 2.1-.7 3", "M12 19v3", "M8 22h8"]);
+  return lucideIcon("mic-off", MicOff);
 }
 
 function checkIcon() {
-  return svgIcon(["M5 13l4 4L19 7"]);
+  return lucideIcon("check", Check);
 }
 
-function svgIcon(paths: string[]) {
+type LucideIconNode = readonly (readonly [tag: string, attrs: Record<string, string | number | undefined>])[];
+
+function lucideIcon(name: string, icon: LucideIconNode) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("class", "afw-action-icon");
   svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("data-lucide", name);
   svg.setAttribute("aria-hidden", "true");
-  for (const value of paths) {
-    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    path.setAttribute("d", value);
-    svg.append(path);
+  for (const [tag, attrs] of icon) {
+    const child = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [attribute, value] of Object.entries(attrs)) {
+      if (value !== undefined) child.setAttribute(attribute, String(value));
+    }
+    svg.append(child);
   }
   return svg;
 }

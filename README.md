@@ -92,6 +92,7 @@ Apps using live updates must allow the hosted runtime origin:
 - `connect-src https://yes6jdo7psprcjve4b4vhpwmgi0hgquo.lambda-url.eu-central-1.on.aws` for the manifest request.
 - `script-src https://yes6jdo7psprcjve4b4vhpwmgi0hgquo.lambda-url.eu-central-1.on.aws` for direct ESM runtime imports.
 - `script-src blob:` when using `runtimeLoadMode: "fetch"`.
+- `font-src https://fonts.gstatic.com` to use the JetBrains Mono brand typeface. Without it, the widget falls back to the host's local monospace font.
 - `blob:` if the app restricts media or download URLs.
 
 ### React/Vite
