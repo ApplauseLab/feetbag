@@ -166,6 +166,8 @@ Browsers do not allow silent screenshots or recordings from arbitrary pages. Vis
 
 ## Development
 
+- Run long-lived local development processes in the `feetbag` tmux session, with `bun run dev:widget` in a window named `widget` and `bun run dev:website` in a window named `website`. Do not run these as detached shell or tool processes.
+- Open `http://localhost:4173/?runtime=local` to use the demo website with the locally built widget. The `website` window serves port `4173`; the `widget` window continuously rebuilds `dist/runtime/index.js`.
 - `bun run test` runs the widget tests with the browser-like test setup.
 - `bun run typecheck` runs TypeScript without emitting files.
 - `bun run build` writes the live loader, pinned runtime, and declaration files to `dist/`.
