@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, jest } from "bun:test";
 import { mountFeedbackWidget } from "../src/index";
 import { openFeedbackDraft } from "../src/draft-store";
 import { TestAudioContext, TestMediaStream, TestMediaStreamTrack } from "./setup";
@@ -417,6 +417,90 @@ describe("mountFeedbackWidget", () => {
     expect(payload.elementComments[0].comments).toEqual(["Bring me back."]);
     widget.unmount();
     target.remove();
+  });
+
+  it("closes the undo window without discarding text being typed", () => {
+    jest.useFakeTimers();
+    const target = document.createElement("button");
+    target.textContent = "Typing target";
+    document.body.append(target);
+    const widget = mountFeedbackWidget({ projectKey: "undo-expiry", environment: "staging" });
+    try {
+      clickButton("Feetbag");
+      clickButton("Add element");
+      target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      setValue("#feedback-element-comment", "Keep");
+      clickButton("Add comment");
+      clickButton("Add comment");
+      setValue("#feedback-new-comment-0", "Also keep");
+      clickButton("Add comment");
+
+      clickButton("Remove");
+      expect(document.querySelector(".afw-undo")).not.toBeNull();
+      clickButton("Add comment");
+      const draft = document.querySelector<HTMLTextAreaElement>("#feedback-new-comment-0")!;
+      draft.value = "Half-typed thought";
+      jest.advanceTimersByTime(6001);
+
+      expect(document.querySelector(".afw-undo")).toBeNull();
+      expect(document.querySelector<HTMLTextAreaElement>("#feedback-new-comment-0")).toBe(draft);
+      expect(draft.value).toBe("Half-typed thought");
+    } finally {
+      widget.unmount();
+      target.remove();
+      jest.useRealTimers();
+    }
+  });
+
+  it("closes index-based editors when a removal is undone", () => {
+    const target = document.createElement("button");
+    target.textContent = "Editor target";
+    document.body.append(target);
+    const widget = mountFeedbackWidget({ projectKey: "undo-editors", environment: "staging" });
+    clickButton("Feetbag");
+    clickButton("Add element");
+    target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    setValue("#feedback-element-comment", "First");
+    clickButton("Add comment");
+    clickButton("Add comment");
+    setValue("#feedback-new-comment-0", "Second");
+    clickButton("Add comment");
+
+    clickNthButton("Remove", 0);
+    clickButton("Edit");
+    expect(document.querySelector("#feedback-comment-0-0")).not.toBeNull();
+    clickButton("Undo removal");
+
+    expect(document.querySelector("textarea[id^='feedback-comment-']")).toBeNull();
+    expect(Array.from(document.querySelectorAll(".afw-item.expanded .afw-comment-text")).map((item) => item.textContent)).toEqual(["First", "Second"]);
+    widget.unmount();
+    target.remove();
+  });
+
+  it("restores a removed screenshot note with undo", async () => {
+    const widget = mountFeedbackWidget({
+      projectKey: "undo-note",
+      environment: "staging",
+      screenshotProvider: async () => ({ blob: new Blob(["png"], { type: "image/png" }), width: 100, height: 60, contentType: "image/png" }),
+    });
+    clickButton("Feetbag");
+    clickButton("Add screenshot");
+    clickButton("Entire selected surface");
+    await waitUntil(() => hasButton("Save"));
+    clickButton("Save");
+    await waitUntil(() => hasButton("Add note"));
+    clickButton("Add note");
+    setValue("textarea[id^='feedback-screenshot-note-']", "Recoverable note");
+    clickButton("Add");
+
+    clickButton("Remove");
+    expect(document.querySelector(".afw-item.expanded .afw-comment-text")).toBeNull();
+    clickButton("Undo removal");
+    expect(document.querySelector(".afw-item.expanded .afw-comment-text")?.textContent).toBe("Recoverable note");
+
+    const payload = await exportPayload();
+    expect(payload.screenshot.notes).toEqual(["Recoverable note"]);
+    widget.unmount();
   });
 
   it("keeps removed recording media until the undo window closes", async () => {

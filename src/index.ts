@@ -417,6 +417,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   let expandedItem: ExpandedItem | null = null;
   let pendingUndo: PendingUndo | null = null;
   let footerMenuOpen = false;
+  let itemSummaryIds = 0;
   let screenshotNoteEditor: { readonly screenshotId: string; readonly noteIndex: number | null } | null = null;
   let showScreenshotChoices = false;
   let clearConfirmation = false;
@@ -456,6 +457,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     panelOpenRendered = open;
     const toggleOpen = () => {
       open = !open;
+      footerMenuOpen = false;
       render();
     };
     const trigger = open ? iconButton("Close Feetbag", closeIcon(), toggleOpen, "afw-trigger afw-trigger-close") : button(resolved.triggerLabel, "afw-trigger", toggleOpen);
@@ -625,6 +627,8 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
           elementComments = addCommentForElement(elementComments, element, selectedElementPage ?? pageContext(), value);
           const index = elementComments.findIndex((item) => samePage(item.page, selectedElementPage ?? pageContext()) && sameElement(item.element, element));
           expandedItem = index >= 0 ? { kind: "element", index } : null;
+          addingCommentIndex = null;
+          editingComment = null;
           selectedElement = null;
           selectedElementPage = null;
           commitFeedback();
@@ -666,14 +670,16 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     readonly body: () => Node[];
   }) {
     const toggle = button("", "afw-item-toggle", options.onToggle);
+    const summaryId = `afw-item-summary-${++itemSummaryIds}`;
     toggle.setAttribute("aria-label", options.title);
+    toggle.setAttribute("aria-describedby", summaryId);
     toggle.setAttribute("aria-expanded", String(options.expanded));
     if (options.detail) toggle.title = options.detail;
     toggle.append(
       ...(options.media ? [node("span", { className: "afw-item-media" }, [options.media])] : []),
       node("span", { className: "afw-item-text" }, [
         node("span", { className: "afw-item-title", text: options.title }),
-        node("span", { className: "afw-item-summary", text: options.summary }),
+        Object.assign(node("span", { className: "afw-item-summary", text: options.summary }), { id: summaryId }),
       ]),
       node("span", { className: "afw-item-chevron" }, [chevronIcon()]),
     );
@@ -845,10 +851,13 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
       finalize,
       restore: () => {
         ({ elementComments, screenshotStates, recordingStates, expandedItem, activeScreenshotId, activeRecordingId } = before);
+        addingCommentIndex = null;
+        editingComment = null;
+        screenshotNoteEditor = null;
       },
       timer: window.setTimeout(() => {
         finalizePendingUndo();
-        if (!unmounted) render();
+        root.querySelector(".afw-undo")?.remove();
       }, undoWindowMs),
     };
     persistDraft();
@@ -1582,7 +1591,6 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   }
 
   async function clearFeedback() {
-    finalizePendingUndo();
     await draftReady;
     if (!draftStore) return;
     try {
@@ -1594,6 +1602,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
       render();
       return;
     }
+    finalizePendingUndo();
     recordingStates.forEach(revokeRecording);
     releaseAllRecordingMedia();
     screenshotStates.forEach(revokeScreenshot);
