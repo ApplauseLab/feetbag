@@ -152,6 +152,8 @@ While recording, reviewers can draw, circle, rectangle, arrow, or add text to th
 
 Recording annotations are pinned to window page coordinates: a mark made over page content scrolls out of the viewport and returns with that content, while marks made at different document positions remain independent. The overlay canvas and toolbar remain fixed to the viewport, and selections, active transforms, drawing/shape previews, and text editors stay aligned while the window scrolls. Scrolling alone does not mutate annotation geometry.
 
+During a recording, SPA navigation switches annotations and Undo history by page (origin, pathname, query, and hash). Leaving a page hides its marks; returning restores them. Unfinished gestures, text edits, and selections are cancelled on route changes while the recording and toolbar continue. History API navigation, Back/Forward, and hash routes are supported. This does not keep an active recording alive across a full page reload.
+
 Recording annotations guide the live session only. DOM element attachment, special handling for fixed or sticky elements, nested scrolling containers, annotation persistence in JSON, and annotation burn-in to exported recordings are out of scope.
 
 The JSON includes:

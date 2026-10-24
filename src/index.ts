@@ -24,6 +24,7 @@ import {
   X,
 } from "lucide";
 import { FeedbackDraftConflictError, openFeedbackDraft, type FeedbackDraftStore } from "./draft-store";
+import { observePageNavigation } from "./page-navigation";
 
 export type FeedbackType = "bug" | "ux_feedback" | "feature_request" | "question";
 export type FeedbackPriority = "high" | "medium" | "low";
@@ -1815,7 +1816,7 @@ function createRecordingAnnotationOverlay(options: { onStop: () => void; microph
   const overlay = node("div", { className: "afw-recording-annotation" }) as HTMLDivElement;
   const canvas = document.createElement("canvas");
   const toolbar = node("div", { className: "afw-recording-annotation-toolbar" });
-  const annotations: ScreenshotAnnotation[] = [];
+  let annotations: ScreenshotAnnotation[] = [];
   let state: ScreenshotState = {
     id: "recording-annotation",
     blob: new Blob(),
@@ -1838,6 +1839,7 @@ function createRecordingAnnotationOverlay(options: { onStop: () => void; microph
   const timer = node("span", { className: "afw-recording-timer", text: formatDuration(elapsedMs) });
   const displayAudioStatus = node("span", { className: "afw-small afw-recording-status", text: options.displayAudioAvailable ? "Display audio shared" : "No display audio" });
   let undoStack: ScreenshotAnnotation[][] = [];
+  const pages = new Map<string, { annotations: ScreenshotAnnotation[]; undoStack: ScreenshotAnnotation[][] }>();
   let drag: null
     | { action: "draw"; pointerId: number; client: { x: number; y: number }; points: Array<{ x: number; y: number }> }
     | { action: "box"; pointerId: number; client: { x: number; y: number }; kind: "circle" | "rectangle" | "arrow"; start: { x: number; y: number }; point: { x: number; y: number } }
@@ -1867,6 +1869,22 @@ function createRecordingAnnotationOverlay(options: { onStop: () => void; microph
       renderOverlay();
     });
   };
+  const stopObservingNavigation = observePageNavigation(() => {
+    if (removed) return;
+    const page = pageContext();
+    if (samePage(state.page, page)) return;
+    cancelAnnotationDrag(undefined, false);
+    activeTextEditor?.destroy();
+    activeTextEditor = null;
+    selectedId = null;
+    cleanupToolbarDrag?.();
+    pages.set(state.page.origin + state.page.route, { annotations, undoStack });
+    const next = pages.get(page.origin + page.route);
+    annotations = next?.annotations ?? [];
+    undoStack = next?.undoStack ?? [];
+    state = { ...state, page, annotations };
+    renderOverlay();
+  });
 
   canvas.className = "afw-recording-annotation-canvas";
   canvas.width = width;
@@ -2213,6 +2231,8 @@ function createRecordingAnnotationOverlay(options: { onStop: () => void; microph
     remove: () => {
       if (removed) return;
       removed = true;
+      stopObservingNavigation();
+      pages.clear();
       activeTextEditor?.destroy();
       activeTextEditor = null;
       cleanupToolbarDrag?.();
