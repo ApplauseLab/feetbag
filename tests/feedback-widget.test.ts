@@ -1,16 +1,16 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, jest } from "bun:test";
 import { mountFeedbackWidget } from "../src/index";
 import { openFeedbackDraft } from "../src/draft-store";
 import { TestAudioContext, TestMediaStream, TestMediaStreamTrack } from "./setup";
 
 describe("mountFeedbackWidget", () => {
-  it("uses brand typography for actions while keeping body copy sans-serif", () => {
+  it("uses the Geist sans typeface for the whole widget", () => {
     const widget = mountFeedbackWidget({ projectKey: "brand-typography" });
     clickButton("Feetbag");
 
-    expect(getComputedStyle(buttonWithLabel("Add screenshot")).fontFamily).toContain("AFW JetBrains Mono");
-    expect(getComputedStyle(document.querySelector<HTMLElement>(".afw-root")!).fontFamily).not.toContain("AFW JetBrains Mono");
-    expect(Array.from(document.querySelectorAll("style")).some((style) => style.textContent?.includes("fonts.gstatic.com/s/jetbrainsmono"))).toBe(true);
+    expect(getComputedStyle(document.querySelector<HTMLElement>(".afw-root")!).fontFamily).toContain("AFW Geist");
+    expect(Array.from(document.querySelectorAll("style")).some((style) => style.textContent?.includes("fonts.gstatic.com/s/geist"))).toBe(true);
+    expect(Array.from(document.querySelectorAll("style")).some((style) => style.textContent?.includes("JetBrains"))).toBe(false);
     widget.unmount();
   });
 
@@ -50,26 +50,25 @@ describe("mountFeedbackWidget", () => {
     widget.unmount();
   });
 
-  it("keeps screenshot and recording choices mutually exclusive and toggleable", () => {
+  it("toggles screenshot choices and closes them when recording starts", async () => {
+    const harness = installRecordingHarness();
     const widget = mountFeedbackWidget({ projectKey: "exclusive-capture-choices" });
     clickButton("Feetbag");
 
     clickButton("Add screenshot");
     expect(hasButton("Entire selected surface")).toBe(true);
-    expect(hasButton("Share and record")).toBe(false);
-
     clickButton("Add recording");
     expect(hasButton("Entire selected surface")).toBe(false);
-    expect(hasButton("Share and record")).toBe(true);
-
-    clickButton("Add recording");
-    expect(hasButton("Share and record")).toBe(false);
+    await waitUntil(() => hasButton("Stop recording"));
+    clickButton("Stop recording");
+    await waitUntil(() => feedbackItemCount("recording") === 1);
 
     clickButton("Add screenshot");
     expect(hasButton("Entire selected surface")).toBe(true);
     clickButton("Add screenshot");
     expect(hasButton("Entire selected surface")).toBe(false);
     widget.unmount();
+    harness.restore();
   });
 
   it("does not leak widget compatibility events to host handlers while preserving local delivery", () => {
@@ -195,6 +194,7 @@ describe("mountFeedbackWidget", () => {
     target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     setValue("#feedback-element-comment", "Persist until explicitly cleared.");
     clickButton("Add comment");
+    clickButton("More options");
     clickButton("Clear feedback");
     expect(document.body.textContent).toContain("Clear all feedback?");
     clickButton("Clear all");
@@ -215,13 +215,13 @@ describe("mountFeedbackWidget", () => {
     const harness = installRecordingHarness({ chunks: ["persisted-recording"] });
     const first = await openRecording();
     clickButton("Stop recording");
-    await waitUntil(() => document.body.textContent?.includes("1 recording") ?? false);
+    await waitUntil(() => feedbackItemCount("recording") === 1);
     first.unmount();
 
     window.history.pushState(null, "", "/orders/complete");
     const second = mountFeedbackWidget({ projectKey: "recording-test", environment: "staging" });
     clickButton("Feetbag");
-    await waitUntil(() => document.body.textContent?.includes("1 recording") ?? false);
+    await waitUntil(() => feedbackItemCount("recording") === 1);
     const { payload, zip } = await exportPackage();
 
     expect(payload.recordings).toHaveLength(1);
@@ -272,7 +272,7 @@ describe("mountFeedbackWidget", () => {
     expect(persisted).not.toBeNull();
     await concurrent.save(persisted);
 
-    clickButton("Add");
+    clickButton("Add comment");
     setValue("#feedback-new-comment-0", "Locally retained after conflict.");
     clickButton("Add comment");
     await waitUntil(() => document.body.textContent?.includes("changed in another widget or tab") ?? false);
@@ -307,7 +307,7 @@ describe("mountFeedbackWidget", () => {
     clickButton("Add element");
     target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     expect(document.querySelector("#feedback-element-comment")).toBeNull();
-    clickButton("Add");
+    clickButton("Add comment");
     setValue("#feedback-new-comment-0", "It also needs a loading state.");
     clickButton("Add comment");
     clickButton("Edit");
@@ -326,7 +326,7 @@ describe("mountFeedbackWidget", () => {
     widget.unmount();
   });
 
-  it("shows captured elements as tabs with one active detail card", () => {
+  it("shows captured elements as rows with only one expanded at a time", () => {
     const first = document.createElement("button");
     first.textContent = "First target";
     const second = document.createElement("button");
@@ -344,15 +344,23 @@ describe("mountFeedbackWidget", () => {
     setValue("#feedback-element-comment", "Second target feedback");
     clickButton("Add comment");
 
-    expect(buttonLabels()).toContain("Element 1");
-    expect(buttonLabels()).toContain("Element 2");
-    expect(document.querySelectorAll(".afw-element-detail")).toHaveLength(1);
-    expect(document.querySelector(".afw-element-detail")?.textContent).toContain("Second target feedback");
-    expect(document.querySelector(".afw-element-detail")?.textContent).not.toContain("First target feedback");
+    expect(feedbackItemCount("element")).toBe(2);
+    const row = (label: string) => document.querySelector<HTMLButtonElement>(`.afw-item-toggle[aria-label="${label}"]`)!;
+    expect(row("First target")).not.toBeNull();
+    expect(row("Second target")).not.toBeNull();
+    const expandedBody = () => document.querySelectorAll(".afw-item.expanded .afw-item-body");
+    expect(expandedBody()).toHaveLength(1);
+    expect(expandedBody()[0]?.textContent).toContain("Second target feedback");
+    expect(expandedBody()[0]?.textContent).not.toContain("First target feedback");
 
-    clickButton("Element 2");
-    expect(document.querySelector(".afw-element-detail")?.textContent).toContain("First target feedback");
-    expect(document.querySelectorAll(".afw-element-detail")).toHaveLength(1);
+    row("First target").click();
+    expect(expandedBody()).toHaveLength(1);
+    expect(expandedBody()[0]?.textContent).toContain("First target feedback");
+    expect(row("First target").getAttribute("aria-expanded")).toBe("true");
+    expect(row("Second target").getAttribute("aria-expanded")).toBe("false");
+
+    row("First target").click();
+    expect(expandedBody()).toHaveLength(0);
     widget.unmount();
     first.remove();
     second.remove();
@@ -371,7 +379,7 @@ describe("mountFeedbackWidget", () => {
     setValue("#feedback-element-comment", "Selected on the first page.");
     clickButton("Add comment");
 
-    clickButton("Add");
+    clickButton("Add comment");
     setValue("#feedback-new-comment-0", "This remains part of the original group.");
     clickButton("Add comment");
     window.history.pushState(null, "", "/catalog/second");
@@ -385,6 +393,142 @@ describe("mountFeedbackWidget", () => {
     expect(payload.elementComments.map((item: { page: { route: string } }) => item.page.route)).toEqual(["/catalog/second", "/catalog/first"]);
     expect(payload.elementComments[1].comments).toEqual(["Selected on the first page.", "This remains part of the original group."]);
     widget.unmount();
+  });
+
+  it("restores a removed element with undo", async () => {
+    const target = document.createElement("button");
+    target.textContent = "Undo target";
+    document.body.append(target);
+    const widget = mountFeedbackWidget({ projectKey: "undo-element", environment: "staging" });
+    clickButton("Feetbag");
+    clickButton("Add element");
+    target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    setValue("#feedback-element-comment", "Bring me back.");
+    clickButton("Add comment");
+
+    clickButton("Remove element");
+    expect(feedbackItemCount("element")).toBe(0);
+    expect(document.querySelector(".afw-undo")?.textContent).toContain("Element removed");
+    clickButton("Undo removal");
+    expect(feedbackItemCount("element")).toBe(1);
+    expect(document.querySelector(".afw-undo")).toBeNull();
+
+    const payload = await exportPayload();
+    expect(payload.elementComments[0].comments).toEqual(["Bring me back."]);
+    widget.unmount();
+    target.remove();
+  });
+
+  it("closes the undo window without discarding text being typed", () => {
+    jest.useFakeTimers();
+    const target = document.createElement("button");
+    target.textContent = "Typing target";
+    document.body.append(target);
+    const widget = mountFeedbackWidget({ projectKey: "undo-expiry", environment: "staging" });
+    try {
+      clickButton("Feetbag");
+      clickButton("Add element");
+      target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      setValue("#feedback-element-comment", "Keep");
+      clickButton("Add comment");
+      clickButton("Add comment");
+      setValue("#feedback-new-comment-0", "Also keep");
+      clickButton("Add comment");
+
+      clickButton("Remove");
+      expect(document.querySelector(".afw-undo")).not.toBeNull();
+      clickButton("Add comment");
+      const draft = document.querySelector<HTMLTextAreaElement>("#feedback-new-comment-0")!;
+      draft.value = "Half-typed thought";
+      jest.advanceTimersByTime(6001);
+
+      expect(document.querySelector(".afw-undo")).toBeNull();
+      expect(document.querySelector<HTMLTextAreaElement>("#feedback-new-comment-0")).toBe(draft);
+      expect(draft.value).toBe("Half-typed thought");
+    } finally {
+      widget.unmount();
+      target.remove();
+      jest.useRealTimers();
+    }
+  });
+
+  it("closes index-based editors when a removal is undone", () => {
+    const target = document.createElement("button");
+    target.textContent = "Editor target";
+    document.body.append(target);
+    const widget = mountFeedbackWidget({ projectKey: "undo-editors", environment: "staging" });
+    clickButton("Feetbag");
+    clickButton("Add element");
+    target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    setValue("#feedback-element-comment", "First");
+    clickButton("Add comment");
+    clickButton("Add comment");
+    setValue("#feedback-new-comment-0", "Second");
+    clickButton("Add comment");
+
+    clickNthButton("Remove", 0);
+    clickButton("Edit");
+    expect(document.querySelector("#feedback-comment-0-0")).not.toBeNull();
+    clickButton("Undo removal");
+
+    expect(document.querySelector("textarea[id^='feedback-comment-']")).toBeNull();
+    expect(Array.from(document.querySelectorAll(".afw-item.expanded .afw-comment-text")).map((item) => item.textContent)).toEqual(["First", "Second"]);
+    widget.unmount();
+    target.remove();
+  });
+
+  it("restores a removed screenshot note with undo", async () => {
+    const widget = mountFeedbackWidget({
+      projectKey: "undo-note",
+      environment: "staging",
+      screenshotProvider: async () => ({ blob: new Blob(["png"], { type: "image/png" }), width: 100, height: 60, contentType: "image/png" }),
+    });
+    clickButton("Feetbag");
+    clickButton("Add screenshot");
+    clickButton("Entire selected surface");
+    await waitUntil(() => hasButton("Save"));
+    clickButton("Save");
+    await waitUntil(() => hasButton("Add note"));
+    clickButton("Add note");
+    setValue("textarea[id^='feedback-screenshot-note-']", "Recoverable note");
+    clickButton("Add");
+
+    clickButton("Remove");
+    expect(document.querySelector(".afw-item.expanded .afw-comment-text")).toBeNull();
+    clickButton("Undo removal");
+    expect(document.querySelector(".afw-item.expanded .afw-comment-text")?.textContent).toBe("Recoverable note");
+
+    const payload = await exportPayload();
+    expect(payload.screenshot.notes).toEqual(["Recoverable note"]);
+    widget.unmount();
+  });
+
+  it("keeps removed recording media until the undo window closes", async () => {
+    const harness = installRecordingHarness();
+    const revoked: string[] = [];
+    const revokeObjectURL = URL.revokeObjectURL;
+    URL.revokeObjectURL = (url: string) => {
+      revoked.push(url);
+    };
+    try {
+      const widget = await openRecording();
+      clickButton("Stop recording");
+      await waitUntil(() => feedbackItemCount("recording") === 1);
+
+      clickButton("Remove recording");
+      expect(feedbackItemCount("recording")).toBe(0);
+      expect(revoked).toHaveLength(0);
+      clickButton("Undo removal");
+      expect(feedbackItemCount("recording")).toBe(1);
+      expect(document.querySelectorAll("video.afw-video")).toHaveLength(1);
+
+      clickButton("Remove recording");
+      widget.unmount();
+      expect(revoked.length).toBeGreaterThan(0);
+    } finally {
+      URL.revokeObjectURL = revokeObjectURL;
+      harness.restore();
+    }
   });
 
   it("removes feedback without opening a native confirmation", async () => {
@@ -409,7 +553,7 @@ describe("mountFeedbackWidget", () => {
     target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     setValue("#feedback-element-comment", "Do not remove this accidentally.");
     clickButton("Add comment");
-    clickButton("Remove");
+    clickButton("Remove element");
     document.querySelector<HTMLFormElement>("form")?.requestSubmit();
 
     await waitUntil(() => downloadedBlob?.type === "application/zip");
@@ -912,7 +1056,7 @@ describe("mountFeedbackWidget", () => {
     clickButton("Undo");
     clickButton("Save");
     await waitUntil(() => hasButton("Download screenshot"));
-    expect(document.querySelector(".afw-panel")?.textContent).toContain("no annotations");
+    expect(document.querySelector(".afw-panel")?.textContent).toContain("No annotations");
     widget.unmount();
   });
 
@@ -936,7 +1080,7 @@ describe("mountFeedbackWidget", () => {
     clickButton("Undo");
     clickButton("Save");
     await waitUntil(() => hasButton("Download screenshot"));
-    expect(document.querySelector(".afw-panel")?.textContent).toContain("no annotations");
+    expect(document.querySelector(".afw-panel")?.textContent).toContain("No annotations");
     widget.unmount();
   });
 
@@ -1409,7 +1553,6 @@ describe("mountFeedbackWidget", () => {
     const widget = mountFeedbackWidget({ projectKey: "guardiola", environment: "staging" });
     clickButton("Feetbag");
     clickButton("Add recording");
-    clickButton("Share and record");
     await waitUntil(() => hasButton("Navigate"));
     const canvas = document.querySelector<HTMLCanvasElement>(".afw-recording-annotation-canvas");
     expect(canvas?.style.pointerEvents).toBe("none");
@@ -1458,7 +1601,7 @@ describe("mountFeedbackWidget", () => {
     expect(toolbar?.style.left).toBe("60px");
     expect(toolbar?.style.top).toBe("70px");
     clickButton("Stop recording");
-    await waitUntil(() => Array.from(document.querySelectorAll("strong")).some((item) => item.textContent === "1 recording"));
+    await waitUntil(() => feedbackItemCount("recording") === 1);
 
     Object.assign(globalThis, { MediaRecorder: originalMediaRecorder });
     Object.defineProperty(window, "innerWidth", { configurable: true, value: originalWidth });
@@ -2378,9 +2521,6 @@ describe("mountFeedbackWidget", () => {
     clickButton("Feetbag");
     clickButton("Add recording");
     expect(document.querySelector<HTMLElement>(".afw-root")?.style.display).toBe("");
-    expect(buttonLabels()).toContain("Share and record");
-
-    clickButton("Share and record");
     await waitUntil(() => hasButton("Stop recording"));
     expect(document.querySelector<HTMLElement>(".afw-root")?.style.display).toBe("none");
 
@@ -2594,17 +2734,16 @@ describe("mountFeedbackWidget", () => {
 
     window.history.pushState(null, "", "/recording-start");
     clickButton("Add recording");
-    clickButton("Share and record");
     await waitUntil(() => hasButton("Stop recording"));
     window.history.pushState(null, "", "/recording-end");
     clickButton("Stop recording");
-    await waitUntil(() => document.body.textContent?.includes("1 recording") ?? false);
+    await waitUntil(() => feedbackItemCount("recording") === 1);
 
     widget.unmount();
     harness.restore();
     const restoredWidget = mountFeedbackWidget({ projectKey: "artifact-pages", environment: "staging" });
     clickButton("Feetbag");
-    await waitUntil(() => hasButton("Clear feedback"));
+    await waitUntil(() => hasButton("More options"));
     const payload = await exportPayload();
     expect(payload.elementComments[0].page.route).toBe("/comment-page");
     expect(payload.screenshot.page.route).toBe("/capture-start");
@@ -2671,15 +2810,13 @@ describe("mountFeedbackWidget", () => {
     const widget = mountFeedbackWidget({ projectKey: "guardiola", environment: "staging" });
     clickButton("Feetbag");
     clickButton("Add recording");
-    clickButton("Share and record");
     await waitUntil(() => hasButton("Stop recording"));
     clickButton("Stop recording");
-    await waitUntil(() => Array.from(document.querySelectorAll("strong")).some((item) => item.textContent === "1 recording"));
+    await waitUntil(() => feedbackItemCount("recording") === 1);
     clickButton("Add recording");
-    clickButton("Share and record");
     await waitUntil(() => hasButton("Stop recording"));
     clickButton("Stop recording");
-    await waitUntil(() => Array.from(document.querySelectorAll("strong")).some((item) => item.textContent === "2 recordings"));
+    await waitUntil(() => feedbackItemCount("recording") === 2);
     expect(document.querySelector(".afw-panel")?.querySelectorAll("video.afw-video")).toHaveLength(1);
     expect(document.querySelector(".afw-panel")?.querySelectorAll("video.afw-recording-thumb")).toHaveLength(2);
     expect(buttonLabels()).toContain("Recording 1");
@@ -2715,15 +2852,15 @@ describe("mountFeedbackWidget", () => {
     };
     const widget = await openRecording();
     clickButton("Stop recording");
-    await waitUntil(() => document.body.textContent?.includes("1 recording") ?? false);
+    await waitUntil(() => feedbackItemCount("recording") === 1);
     document.querySelector<HTMLFormElement>("form")?.requestSubmit();
     await waitUntil(() => downloadedZips.length === 1);
 
     clickButton("Add recording");
-    clickButton("Share and record");
     await waitUntil(() => hasButton("Stop recording"));
     clickButton("Stop recording");
-    await waitUntil(() => document.body.textContent?.includes("2 recordings") ?? false);
+    await waitUntil(() => feedbackItemCount("recording") === 2);
+    clickButton("More options");
     clickButton("Export last ZIP again");
     await waitUntil(() => downloadedZips.length === 2);
 
@@ -2762,7 +2899,6 @@ describe("mountFeedbackWidget", () => {
     await waitUntil(() => hasButton("Download screenshot"));
     for (let index = 0; index < 2; index += 1) {
       clickButton("Add recording");
-      clickButton("Share and record");
       await waitUntil(() => hasButton("Stop recording"));
       clickButton("Stop recording");
       await waitUntil(() => document.querySelectorAll(".afw-recording-thumb").length === index + 1);
@@ -2786,7 +2922,7 @@ describe("mountFeedbackWidget", () => {
     harness.restore();
   });
 
-  it("shows a compact confirmation and guards duplicate recording startup", async () => {
+  it("starts sharing from the recording button and guards duplicate startup", async () => {
     let resolveDisplay!: (stream: MediaStream) => void;
     let displayCalls = 0;
     const display = new TestMediaStream([new TestMediaStreamTrack("video")]);
@@ -2800,18 +2936,13 @@ describe("mountFeedbackWidget", () => {
     } });
     const widget = mountFeedbackWidget({ projectKey: "guard" });
     clickButton("Feetbag");
+    expect(buttonWithLabel("Add recording").querySelector("svg")?.getAttribute("data-lucide")).toBe("video");
     clickButton("Add recording");
-    expect(buttonLabels()).toContain("Share and record");
-    expect(document.querySelector(".afw-recording-choice")).not.toBeNull();
-    expect(buttonWithLabel("Share and record").querySelector("svg")?.getAttribute("data-lucide")).toBe("video");
-    expect(buttonWithLabel("Back").querySelector("svg")?.getAttribute("data-lucide")).toBe("arrow-left");
-    expect(document.querySelector(".afw-panel")?.textContent).not.toContain("Before recording");
-    expect(document.querySelector(".afw-panel")?.textContent).not.toContain("use your microphone");
-    clickButton("Share and record");
-    clickButton("Starting...");
+    expect(document.querySelector(".afw-panel")?.textContent).not.toContain("Share and record");
+    expect(buttonWithLabel("Starting recording").disabled).toBe(true);
+    clickButton("Starting recording");
     expect(displayCalls).toBe(1);
     expect(document.querySelector<HTMLElement>(".afw-root")?.style.display).toBe("");
-    expect(document.querySelector(".afw-panel")?.textContent).toContain("Starting...");
     resolveDisplay(display as unknown as MediaStream);
     await waitUntil(() => hasButton("Stop recording"));
     expect(document.querySelector<HTMLElement>(".afw-root")?.style.display).toBe("none");
@@ -2826,7 +2957,7 @@ describe("mountFeedbackWidget", () => {
     expect(document.body.textContent).toContain("Mic on");
     expect(document.body.textContent).toContain("Display audio shared");
     clickButton("Stop recording");
-    await waitUntil(() => document.body.textContent?.includes("1 recording") ?? false);
+    await waitUntil(() => feedbackItemCount("recording") === 1);
     widget.unmount();
     harness.restore();
   });
@@ -2835,7 +2966,7 @@ describe("mountFeedbackWidget", () => {
     const harness = installRecordingHarness();
     const widget = await openRecording();
     clickButton("Stop recording");
-    await waitUntil(() => document.body.textContent?.includes("1 recording") ?? false);
+    await waitUntil(() => feedbackItemCount("recording") === 1);
     const player = document.querySelector<HTMLVideoElement>("video.afw-video")!;
     const thumbnail = document.querySelector<HTMLVideoElement>("video.afw-recording-thumb")!;
     player.currentTime = 5;
@@ -2889,7 +3020,7 @@ describe("mountFeedbackWidget", () => {
     const widget = await openRecording();
     expect(document.body.textContent).toContain("Mic unavailable");
     clickButton("Stop recording");
-    await waitUntil(() => document.body.textContent?.includes("1 recording") ?? false);
+    await waitUntil(() => feedbackItemCount("recording") === 1);
     const payload = await exportPayload();
     expect(payload.recordings[0].audioSources).toEqual(["display"]);
     expect(payload.recordings[0].microphoneCaptured).toBe(false);
@@ -2903,7 +3034,7 @@ describe("mountFeedbackWidget", () => {
     expect(harness.recorderTrackKinds[0]).toEqual(["video"]);
     expect(document.body.textContent).toContain("No display audio");
     clickButton("Stop recording");
-    await waitUntil(() => document.body.textContent?.includes("1 recording") ?? false);
+    await waitUntil(() => feedbackItemCount("recording") === 1);
     const payload = await exportPayload();
     expect(payload.recordings[0].audioSources).toEqual([]);
     widget.unmount();
@@ -2915,7 +3046,6 @@ describe("mountFeedbackWidget", () => {
     const widget = mountFeedbackWidget({ projectKey: "denied" });
     clickButton("Feetbag");
     clickButton("Add recording");
-    clickButton("Share and record");
     await waitUntil(() => document.body.textContent?.includes("Screen sharing was not started") ?? false);
     expect(harness.recorders).toHaveLength(0);
     expect(document.querySelector(".afw-recording-annotation")).toBeNull();
@@ -2928,7 +3058,6 @@ describe("mountFeedbackWidget", () => {
     const widget = mountFeedbackWidget({ projectKey: "ended-display" });
     clickButton("Feetbag");
     clickButton("Add recording");
-    clickButton("Share and record");
     await waitUntil(() => document.body.textContent?.includes("no live video track") ?? false);
     expect(harness.recorders).toHaveLength(0);
     expect(harness.displayTracks[0]?.stopCalls).toBe(1);
@@ -2945,7 +3074,7 @@ describe("mountFeedbackWidget", () => {
     clickButton("Mic muted");
     expect(TestAudioContext.instances.at(-1)?.gains[0]?.gain.value).toBe(1);
     clickButton("Stop recording");
-    await waitUntil(() => document.body.textContent?.includes("1 recording") ?? false);
+    await waitUntil(() => feedbackItemCount("recording") === 1);
     const payload = await exportPayload();
     expect(payload.recordings[0].audioSources).toEqual(["microphone"]);
     expect(payload.recordings[0].microphoneCaptured).toBe(true);
@@ -2962,7 +3091,7 @@ describe("mountFeedbackWidget", () => {
     expect(harness.recorderTrackKinds[0]).toEqual(["video", "audio"]);
     expect(document.body.textContent).toContain("Mic unavailable");
     clickButton("Stop recording");
-    await waitUntil(() => document.body.textContent?.includes("1 recording") ?? false);
+    await waitUntil(() => feedbackItemCount("recording") === 1);
     const payload = await exportPayload();
     expect(payload.recordings[0].audioSources).toEqual(["display"]);
     widget.unmount();
@@ -2993,7 +3122,7 @@ describe("mountFeedbackWidget", () => {
     const harness = installRecordingHarness({ microphone: true, supportedTypes: ["video/mp4"] });
     const widget = await openRecording();
     clickButton("Stop recording");
-    await waitUntil(() => document.body.textContent?.includes("1 recording") ?? false);
+    await waitUntil(() => feedbackItemCount("recording") === 1);
     const { payload, zip } = await exportPackage();
     expect(harness.recorderMimeTypes).toEqual(["video/mp4"]);
     expect(payload.recordings[0].contentType).toBe("video/mp4");
@@ -3007,7 +3136,7 @@ describe("mountFeedbackWidget", () => {
     const harness = installRecordingHarness({ recorderMimeType: "", chunkMimeType: "video/webm" });
     const widget = await openRecording();
     clickButton("Stop recording");
-    await waitUntil(() => document.body.textContent?.includes("1 recording") ?? false);
+    await waitUntil(() => feedbackItemCount("recording") === 1);
     const payload = await exportPayload();
     expect(payload.recordings[0].contentType).toBe("video/webm");
     expect(payload.recordings[0].filename).toBe("feedback-recording-1.webm");
@@ -3045,7 +3174,7 @@ describe("mountFeedbackWidget", () => {
     const widget = await openRecording();
     harness.displayTracks[0]!.end();
     harness.displayTracks[0]!.end();
-    await waitUntil(() => document.body.textContent?.includes("1 recording") ?? false);
+    await waitUntil(() => feedbackItemCount("recording") === 1);
     expect(document.querySelector<HTMLElement>(".afw-root")?.style.display).toBe("");
     expect(harness.recorders[0]?.stopCalls).toBe(1);
     expect(document.querySelectorAll(".afw-recording-thumb")).toHaveLength(1);
@@ -3059,7 +3188,7 @@ describe("mountFeedbackWidget", () => {
     harness.recorders[0]!.fail();
     await waitUntil(() => document.body.textContent?.includes("browser recorder failed") ?? false);
     expect(document.querySelector<HTMLElement>(".afw-root")?.style.display).toBe("");
-    expect(document.body.textContent).not.toContain("1 recording");
+    expect(feedbackItemCount("recording")).toBe(0);
     expect(harness.displayTracks.every((track) => track.stopCalls === 1)).toBe(true);
     expect(harness.microphoneTracks[0]?.stopCalls).toBe(1);
     expect(TestAudioContext.instances.at(-1)?.closeCalls).toBe(1);
@@ -3072,9 +3201,8 @@ describe("mountFeedbackWidget", () => {
     const harness = installRecordingHarness({ chunks: ["first", null] });
     const widget = await openRecording();
     clickButton("Stop recording");
-    await waitUntil(() => document.body.textContent?.includes("1 recording") ?? false);
+    await waitUntil(() => feedbackItemCount("recording") === 1);
     clickButton("Add recording");
-    clickButton("Share and record");
     await waitUntil(() => hasButton("Stop recording"));
     clickButton("Stop recording");
     await waitUntil(() => document.body.textContent?.includes("empty recording") ?? false);
@@ -3089,7 +3217,6 @@ describe("mountFeedbackWidget", () => {
     const widget = mountFeedbackWidget({ projectKey: "startup" });
     clickButton("Feetbag");
     clickButton("Add recording");
-    clickButton("Share and record");
     await waitUntil(() => document.body.textContent?.includes("Recording could not start") ?? false);
     expect(document.querySelector<HTMLElement>(".afw-root")?.style.display).toBe("");
     expect(harness.displayTracks.every((track) => track.stopCalls === 1)).toBe(true);
@@ -3120,7 +3247,6 @@ describe("mountFeedbackWidget", () => {
     const widget = mountFeedbackWidget({ projectKey: "pending-unmount" });
     clickButton("Feetbag");
     clickButton("Add recording");
-    clickButton("Share and record");
     await waitUntil(() => harness.displayTracks.length > 0);
 
     widget.unmount();
@@ -3147,14 +3273,13 @@ describe("mountFeedbackWidget", () => {
     const widget = mountFeedbackWidget({ projectKey: "display-ended-pending-mic" });
     clickButton("Feetbag");
     clickButton("Add recording");
-    clickButton("Share and record");
     await waitUntil(() => harness.displayTracks.length > 0);
 
     harness.displayTracks[0]!.end();
     await waitUntil(() => document.body.textContent?.includes("shared display ended before recording started") ?? false);
     expect(harness.displayTracks.every((track) => track.stopCalls === 1)).toBe(true);
     expect(document.querySelector<HTMLElement>(".afw-root")?.style.display).toBe("");
-    expect(document.querySelector(".afw-panel")?.textContent).not.toContain("Starting...");
+    expect(hasButton("Starting recording")).toBe(false);
     expect(hasButton("Add recording")).toBe(true);
     expect(harness.recorders).toHaveLength(0);
 
@@ -3192,7 +3317,6 @@ describe("mountFeedbackWidget", () => {
       widget = mountFeedbackWidget({ projectKey: "recording-boundary", environment: "staging", reviewSessionId: "boundary-session" });
       clickButton("Feetbag");
       clickButton("Add recording");
-      clickButton("Share and record");
       await waitUntil(() => hasButton("Stop recording"));
       now = 4_500;
       window.history.pushState(null, "", "/recording-boundary-stop");
@@ -3201,7 +3325,7 @@ describe("mountFeedbackWidget", () => {
       now = 20_000;
       window.history.pushState(null, "", "/recording-boundary-after-stop");
       harness.recorders[0]!.emitLateStop();
-      await waitUntil(() => document.body.textContent?.includes("1 recording") ?? false);
+      await waitUntil(() => feedbackItemCount("recording") === 1);
       const firstPayload = await exportPayload();
       expect(firstPayload.recording.durationMs).toBe(3_500);
       expect(firstPayload.recording.startedPage.route).toBe("/recording-boundary-start");
@@ -3231,7 +3355,6 @@ describe("mountFeedbackWidget", () => {
     const widget = mountFeedbackWidget({ projectKey: "pending-mic" });
     clickButton("Feetbag");
     clickButton("Add recording");
-    clickButton("Share and record");
     await waitUntil(() => harness.displayTracks.length > 0);
     harness.displayTracks[0]!.end();
     resolveMicrophone(new TestMediaStream([new TestMediaStreamTrack("audio")]) as unknown as MediaStream);
@@ -3266,6 +3389,10 @@ function clickNthButton(text: string, index: number) {
   const button = Array.from(document.querySelectorAll("button")).filter((item) => buttonLabel(item) === text)[index];
   if (!button) throw new Error(`Button not found: ${text} at ${index}`);
   button.click();
+}
+
+function feedbackItemCount(kind: "screenshot" | "recording" | "element") {
+  return document.querySelectorAll(`.afw-item[data-kind="${kind}"]`).length;
 }
 
 function hasButton(text: string) {
@@ -3584,7 +3711,6 @@ async function openRecording() {
   const widget = mountFeedbackWidget({ projectKey: "recording-test", environment: "staging" });
   clickButton("Feetbag");
   clickButton("Add recording");
-  clickButton("Share and record");
   await waitUntil(() => hasButton("Stop recording"));
   return widget;
 }
