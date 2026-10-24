@@ -418,6 +418,8 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   let pendingUndo: PendingUndo | null = null;
   let footerMenuOpen = false;
   let itemSummaryIds = 0;
+  let clearingFeedback = false;
+  const widgetId = Math.random().toString(36).slice(2, 10);
   let screenshotNoteEditor: { readonly screenshotId: string; readonly noteIndex: number | null } | null = null;
   let showScreenshotChoices = false;
   let clearConfirmation = false;
@@ -670,7 +672,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     readonly body: () => Node[];
   }) {
     const toggle = button("", "afw-item-toggle", options.onToggle);
-    const summaryId = `afw-item-summary-${++itemSummaryIds}`;
+    const summaryId = `afw-${widgetId}-summary-${++itemSummaryIds}`;
     toggle.setAttribute("aria-label", options.title);
     toggle.setAttribute("aria-describedby", summaryId);
     toggle.setAttribute("aria-expanded", String(options.expanded));
@@ -873,7 +875,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   }
 
   function undoRemoval() {
-    if (!pendingUndo) return;
+    if (!pendingUndo || clearingFeedback) return;
     window.clearTimeout(pendingUndo.timer);
     pendingUndo.restore();
     pendingUndo = null;
@@ -1593,6 +1595,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   async function clearFeedback() {
     await draftReady;
     if (!draftStore) return;
+    clearingFeedback = true;
     try {
       await draftStore.clear();
     } catch (error) {
@@ -1601,6 +1604,8 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
         : "Feedback could not be cleared from browser storage.";
       render();
       return;
+    } finally {
+      clearingFeedback = false;
     }
     finalizePendingUndo();
     recordingStates.forEach(revokeRecording);
