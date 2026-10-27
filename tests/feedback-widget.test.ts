@@ -3214,12 +3214,16 @@ describe("mountFeedbackWidget", () => {
 
   it("uses the first supported recording MIME candidate", async () => {
     const harness = installRecordingHarness({ supportedTypes: ["video/webm;codecs=vp8,opus", "video/mp4"] });
-    const widget = await openRecording();
-    expect(harness.recorderMimeTypes).toEqual(["video/webm;codecs=vp8,opus"]);
-    clickButton("Stop recording");
-    await waitUntil(() => feedbackItemCount("recording") === 1);
-    widget.unmount();
-    harness.restore();
+    let widget: ReturnType<typeof mountFeedbackWidget> | undefined;
+    try {
+      widget = await openRecording();
+      expect(harness.recorderMimeTypes).toEqual(["video/webm;codecs=vp8,opus"]);
+      clickButton("Stop recording");
+      await waitUntil(() => feedbackItemCount("recording") === 1);
+    } finally {
+      widget?.unmount();
+      harness.restore();
+    }
   });
 
   it("reports screenshot acquisition failure and restores the widget without adding a screenshot", async () => {
@@ -3241,23 +3245,26 @@ describe("mountFeedbackWidget", () => {
 
   it("cancels area selection on a tiny drag or Escape without adding a screenshot", async () => {
     const widget = await openAreaSelection();
-    const { overlay, image } = areaSelectionElements();
-    setElementRect(image, { left: 10, top: 20, width: 200, height: 100 });
-    dispatchPointer(overlay, "pointerdown", { x: 30, y: 40 }, 41);
-    dispatchPointer(overlay, "pointerup", { x: 36, y: 46 }, 41);
-    await waitUntil(() => document.querySelector(".afw-selection-overlay") === null);
-    await waitUntil(() => document.querySelector<HTMLElement>(".afw-root")?.style.display === "");
-    expect(feedbackItemCount("screenshot")).toBe(0);
-    expect(document.querySelector<HTMLElement>(".afw-root")?.style.display).toBe("");
+    try {
+      const { overlay, image } = areaSelectionElements();
+      setElementRect(image, { left: 10, top: 20, width: 200, height: 100 });
+      dispatchPointer(overlay, "pointerdown", { x: 30, y: 40 }, 41);
+      dispatchPointer(overlay, "pointerup", { x: 36, y: 46 }, 41);
+      await waitUntil(() => document.querySelector(".afw-selection-overlay") === null);
+      await waitUntil(() => document.querySelector<HTMLElement>(".afw-root")?.style.display === "");
+      expect(feedbackItemCount("screenshot")).toBe(0);
+      expect(document.querySelector<HTMLElement>(".afw-root")?.style.display).toBe("");
 
-    clickButton("Add screenshot");
-    clickButton("Selected area");
-    await waitUntil(() => document.querySelector(".afw-selection-overlay") !== null);
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    await waitUntil(() => document.querySelector(".afw-selection-overlay") === null
-      && document.querySelector<HTMLElement>(".afw-root")?.style.display === "");
-    expect(feedbackItemCount("screenshot")).toBe(0);
-    widget.unmount();
+      clickButton("Add screenshot");
+      clickButton("Selected area");
+      await waitUntil(() => document.querySelector(".afw-selection-overlay") !== null);
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await waitUntil(() => document.querySelector(".afw-selection-overlay") === null
+        && document.querySelector<HTMLElement>(".afw-root")?.style.display === "");
+      expect(feedbackItemCount("screenshot")).toBe(0);
+    } finally {
+      widget.unmount();
+    }
   });
 
   it("normalizes and clamps a reverse area drag and exports cropped dimensions", async () => {
@@ -3293,14 +3300,18 @@ describe("mountFeedbackWidget", () => {
 
   it("reports a throwing MediaRecorder.stop and removes recording controls without an artifact", async () => {
     const harness = installRecordingHarness({ stopThrows: true });
-    const widget = await openRecording();
-    clickButton("Stop recording");
-    await waitUntil(() => document.body.textContent?.includes("empty recording") ?? false);
-    expect(document.querySelector(".afw-recording-annotation")).toBeNull();
-    expect(feedbackItemCount("recording")).toBe(0);
-    expect(harness.displayTracks.every((track) => track.stopCalls === 1)).toBe(true);
-    widget.unmount();
-    harness.restore();
+    let widget: ReturnType<typeof mountFeedbackWidget> | undefined;
+    try {
+      widget = await openRecording();
+      clickButton("Stop recording");
+      await waitUntil(() => document.body.textContent?.includes("empty recording") ?? false);
+      expect(document.querySelector(".afw-recording-annotation")).toBeNull();
+      expect(feedbackItemCount("recording")).toBe(0);
+      expect(harness.displayTracks.every((track) => track.stopCalls === 1)).toBe(true);
+    } finally {
+      widget?.unmount();
+      harness.restore();
+    }
   });
 
   it("rejects an acquired display stream without a live video track", async () => {
