@@ -106,6 +106,39 @@ describe("openFeedbackDraft", () => {
     const reopened = await openFeedbackDraft<{ note: string }>(identity);
     expect(await reopened.load()).toEqual({ note: "revision one" });
   });
+
+  it("trims explicit session IDs and treats whitespace-only IDs as ad-hoc", async () => {
+    const trimmed = await openFeedbackDraft<{ note: string }>({ ...identity, reviewSessionId: "  review-1  " });
+    expect(trimmed.reviewSessionId).toBe("review-1");
+    await trimmed.save({ note: "trimmed" });
+    const same = await openFeedbackDraft<{ note: string }>(identity);
+    expect(await same.load()).toEqual({ note: "trimmed" });
+    const blank = await openFeedbackDraft<{ note: string }>({ ...identity, projectKey: "blank-session", reviewSessionId: "  \t " });
+    expect(blank.reviewSessionId).toBeNull();
+  });
+
+  it("isolates drafts by origin, project, and environment", async () => {
+    const base = await openFeedbackDraft<{ note: string }>(identity);
+    await base.save({ note: "private" });
+    for (const alternate of [
+      { ...identity, origin: "https://other.example.test" },
+      { ...identity, projectKey: "other-project" },
+      { ...identity, environment: "production" },
+    ]) {
+      const isolated = await openFeedbackDraft<{ note: string }>(alternate);
+      expect(await isolated.load()).toBeNull();
+    }
+  });
+
+  it("rejects opening when IndexedDB is unavailable", async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, "indexedDB");
+    try {
+      Reflect.deleteProperty(globalThis, "indexedDB");
+      await expect(openFeedbackDraft(identity)).rejects.toThrow("IndexedDB is unavailable.");
+    } finally {
+      if (descriptor) Object.defineProperty(globalThis, "indexedDB", descriptor);
+    }
+  });
 });
 
 function openDatabase() {
