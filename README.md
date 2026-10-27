@@ -171,6 +171,7 @@ Browsers do not allow silent screenshots or recordings from arbitrary pages. Vis
 - Run long-lived local development processes in the `feetbag` tmux session, with `bun run dev:widget` in a window named `widget` and `bun run dev:website` in a window named `website`. Do not run these as detached shell or tool processes.
 - Open `http://localhost:4173/?runtime=local` to use the demo website with the locally built widget. The `website` window serves port `4173`; the `widget` window continuously rebuilds `dist/runtime/index.js`.
 - `bun run test` runs the widget tests with the browser-like test setup.
+- `bun run test:e2e` builds the bundles, serves the demo on port 4317 (override with `E2E_PORT`), and runs the Playwright UI tests in Chromium with fake screen and microphone capture. Run `bun run test:e2e:install` once to download Chromium.
 - `bun run typecheck` runs TypeScript without emitting files.
 - `bun run build` writes the live loader, pinned runtime, and declaration files to `dist/`.
 - `bun publish` publishes to GitHub Packages when authenticated with a token that can write packages.
