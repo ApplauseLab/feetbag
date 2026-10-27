@@ -3212,6 +3212,108 @@ describe("mountFeedbackWidget", () => {
     harness.restore();
   });
 
+  it("uses the first supported recording MIME candidate", async () => {
+    const harness = installRecordingHarness({ supportedTypes: ["video/webm;codecs=vp8,opus", "video/mp4"] });
+    let widget: ReturnType<typeof mountFeedbackWidget> | undefined;
+    try {
+      widget = await openRecording();
+      expect(harness.recorderMimeTypes).toEqual(["video/webm;codecs=vp8,opus"]);
+      clickButton("Stop recording");
+      await waitUntil(() => feedbackItemCount("recording") === 1);
+    } finally {
+      widget?.unmount();
+      harness.restore();
+    }
+  });
+
+  it("reports screenshot acquisition failure and restores the widget without adding a screenshot", async () => {
+    const harness = installScreenshotHarness(async () => { throw new Error("display unavailable"); });
+    const widget = mountFeedbackWidget({ projectKey: "screenshot-denied" });
+    try {
+      clickButton("Feetbag");
+      clickButton("Add screenshot");
+      clickButton("Entire selected surface");
+      await waitUntil(() => document.body.textContent?.includes("display unavailable") ?? false);
+      expect(document.querySelector<HTMLElement>(".afw-root")?.style.display).toBe("");
+      expect(feedbackItemCount("screenshot")).toBe(0);
+      expect(harness.track.stopCalls).toBe(0);
+    } finally {
+      widget.unmount();
+      harness.restore();
+    }
+  });
+
+  it("cancels area selection on a tiny drag or Escape without adding a screenshot", async () => {
+    const widget = await openAreaSelection();
+    try {
+      const { overlay, image } = areaSelectionElements();
+      setElementRect(image, { left: 10, top: 20, width: 200, height: 100 });
+      dispatchPointer(overlay, "pointerdown", { x: 30, y: 40 }, 41);
+      dispatchPointer(overlay, "pointerup", { x: 36, y: 46 }, 41);
+      await waitUntil(() => document.querySelector(".afw-selection-overlay") === null);
+      await waitUntil(() => document.querySelector<HTMLElement>(".afw-root")?.style.display === "");
+      expect(feedbackItemCount("screenshot")).toBe(0);
+      expect(document.querySelector<HTMLElement>(".afw-root")?.style.display).toBe("");
+
+      clickButton("Add screenshot");
+      clickButton("Selected area");
+      await waitUntil(() => document.querySelector(".afw-selection-overlay") !== null);
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await waitUntil(() => document.querySelector(".afw-selection-overlay") === null
+        && document.querySelector<HTMLElement>(".afw-root")?.style.display === "");
+      expect(feedbackItemCount("screenshot")).toBe(0);
+    } finally {
+      widget.unmount();
+    }
+  });
+
+  it("normalizes and clamps a reverse area drag and exports cropped dimensions", async () => {
+    const widget = await openAreaSelection();
+    const { overlay, image } = areaSelectionElements();
+    const imagePrototype = Object.getPrototypeOf(image) as HTMLImageElement;
+    const widthDescriptor = Object.getOwnPropertyDescriptor(imagePrototype, "naturalWidth");
+    const heightDescriptor = Object.getOwnPropertyDescriptor(imagePrototype, "naturalHeight");
+    Object.defineProperties(imagePrototype, {
+      naturalWidth: { configurable: true, get: () => 200 },
+      naturalHeight: { configurable: true, get: () => 100 },
+    });
+    try {
+      setElementRect(image, { left: 10, top: 20, width: 200, height: 100 });
+      dispatchPointer(overlay, "pointerdown", { x: 170, y: 90 }, 42);
+      dispatchPointer(overlay, "pointermove", { x: -20, y: -20 }, 42);
+      dispatchPointer(overlay, "pointerup", { x: -20, y: -20 }, 42);
+      await waitUntil(() => document.querySelector(".afw-page-annotation") !== null);
+      clickButton("Save");
+      await waitUntil(() => feedbackItemCount("screenshot") === 1);
+      const payload = await exportPayload();
+      expect(payload.screenshots[0].width).toBe(160);
+      expect(payload.screenshots[0].height).toBe(70);
+      expect(payload.screenshots[0].captureMode).toBe("selection");
+    } finally {
+      if (widthDescriptor) Object.defineProperty(imagePrototype, "naturalWidth", widthDescriptor);
+      else Reflect.deleteProperty(imagePrototype, "naturalWidth");
+      if (heightDescriptor) Object.defineProperty(imagePrototype, "naturalHeight", heightDescriptor);
+      else Reflect.deleteProperty(imagePrototype, "naturalHeight");
+      widget.unmount();
+    }
+  });
+
+  it("reports a throwing MediaRecorder.stop and removes recording controls without an artifact", async () => {
+    const harness = installRecordingHarness({ stopThrows: true });
+    let widget: ReturnType<typeof mountFeedbackWidget> | undefined;
+    try {
+      widget = await openRecording();
+      clickButton("Stop recording");
+      await waitUntil(() => document.body.textContent?.includes("empty recording") ?? false);
+      expect(document.querySelector(".afw-recording-annotation")).toBeNull();
+      expect(feedbackItemCount("recording")).toBe(0);
+      expect(harness.displayTracks.every((track) => track.stopCalls === 1)).toBe(true);
+    } finally {
+      widget?.unmount();
+      harness.restore();
+    }
+  });
+
   it("rejects an acquired display stream without a live video track", async () => {
     const harness = installRecordingHarness({ displayEnded: true });
     const widget = mountFeedbackWidget({ projectKey: "ended-display" });
@@ -3904,6 +4006,7 @@ function installRecordingHarness(options: {
   supportedTypes?: string[];
   chunks?: Array<string | null>;
   startThrows?: boolean;
+  stopThrows?: boolean;
   deferStop?: boolean;
   recorderMimeType?: string;
   chunkMimeType?: string;
@@ -3950,6 +4053,7 @@ function installRecordingHarness(options: {
 
     stop() {
       this.stopCalls += 1;
+      if (options.stopThrows) throw new Error("stop failed");
       this.state = "inactive";
       if (options.deferStop) return;
       if (this.chunk !== null) this.ondataavailable?.({ data: new Blob([this.chunk], { type: options.chunkMimeType ?? this.mimeType }) } as BlobEvent);
