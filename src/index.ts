@@ -12,8 +12,10 @@ import {
   MicOff,
   Monitor,
   MousePointer2,
+  Move,
   Pencil,
   Plus,
+  Pointer,
   RectangleHorizontal,
   Scan,
   Square,
@@ -361,7 +363,7 @@ const styles = `
 .afw-form{display:grid;gap:16px;padding:16px 16px 0}.afw-row{display:grid;grid-template-columns:1fr 1fr;gap:12px}.afw-field{display:grid;gap:6px}.afw-field label{display:block;color:#171717;font-family:inherit;font-size:13px;font-weight:500;line-height:1.4;letter-spacing:normal;text-transform:none}.afw-field textarea,.afw-field input,.afw-field select{font-family:inherit;letter-spacing:normal;text-transform:none}.afw-field input,.afw-field textarea,.afw-field select{width:100%;border:1px solid #d4d4d4;border-radius:10px;background:white;padding:10px 11px;color:#171717;font:inherit}.afw-field textarea{min-height:88px;resize:vertical}.afw-actions{display:flex;flex-wrap:wrap;gap:8px}.afw-primary-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.afw-primary-actions .afw-button{display:flex;align-items:center;justify-content:center;min-width:0;min-height:40px;padding:9px 6px;font-size:12px;line-height:1.15;text-align:center;white-space:normal;box-shadow:none}.afw-box{border:1px dashed #d4d4d4;border-radius:14px;background:#fafafa;padding:12px;color:#525252}.afw-comment-actions{display:flex;flex-shrink:0;flex-wrap:wrap;gap:6px;justify-content:flex-end}.afw-comment-actions .afw-button{padding:6px 9px;font-size:12px}.afw-comment-actions .afw-icon-button{display:grid;place-items:center;width:30px;height:30px;padding:0}.afw-comment-actions .afw-icon-button .afw-action-icon{width:16px;height:16px}.afw-comment-row{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;border-top:1px solid #eee;padding-top:8px}.afw-comment-row:first-of-type{border-top:0;padding-top:0}.afw-comment-item{display:grid;gap:6px;border-top:1px solid #eee;padding-top:8px}.afw-comment-item:first-of-type{border-top:0;padding-top:0}.afw-comment-text{display:-webkit-box;flex:1;min-width:0;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:3;white-space:pre-wrap;overflow-wrap:anywhere;color:#171717}.afw-small{font-size:12px;color:#737373}.afw-route{overflow-wrap:anywhere;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}.afw-video{width:100%;border-radius:14px;background:black}.afw-screenshot-wrap{position:relative;overflow:hidden;border:1px solid #d4d4d4;border-radius:14px;background:#111}.afw-screenshot{display:block;width:100%;height:auto}.afw-annotation{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}.afw-picker-help{margin-bottom:12px;border:1px solid #e5e5e5;border-radius:999px;background:white;padding:10px 14px;box-shadow:0 12px 28px rgba(0,0,0,.18)}
 .afw-selection-overlay{position:fixed;inset:0;z-index:2147483646;display:grid;place-items:center;cursor:crosshair;background:rgba(0,0,0,.72)}.afw-selection-help{position:fixed;left:50%;top:18px;transform:translateX(-50%);border-radius:999px;background:white;padding:10px 14px;color:#171717;font-weight:700;box-shadow:0 12px 28px rgba(0,0,0,.22)}.afw-selection-image{display:block;max-width:94vw;max-height:88vh;border:1px solid rgba(255,255,255,.5);box-shadow:0 24px 60px rgba(0,0,0,.35);user-select:none}.afw-selection-box{position:fixed;border:2px solid #2563eb;background:rgba(37,99,235,.14);box-shadow:0 0 0 9999px rgba(0,0,0,.24)}
 .afw-page-annotation{position:fixed;inset:0;z-index:2147483646;display:grid;place-items:center;background:rgba(15,23,42,.72);outline:3px solid #10b981;cursor:crosshair}.afw-page-annotation-stage{position:relative;max-width:94vw;max-height:88vh;box-shadow:0 24px 60px rgba(0,0,0,.35)}.afw-page-annotation-image{display:block;max-width:94vw;max-height:88vh;user-select:none}.afw-page-annotation-canvas{position:absolute;left:0;top:0;touch-action:none}.afw-page-annotation-toolbar{position:fixed;left:50%;top:14px;z-index:2147483647;display:flex;gap:6px;align-items:center;transform:translateX(-50%);border-radius:999px;background:white;padding:8px;box-shadow:0 12px 28px rgba(0,0,0,.22)}.afw-page-annotation-toolbar .afw-button{padding:7px 10px;font-size:12px;box-shadow:none}.afw-page-annotation-save{background:#10b981;color:white}.afw-page-annotation-cancel{position:fixed;right:16px;top:14px;z-index:2147483647}
-.afw-recording-annotation{position:fixed;inset:0;z-index:2147483647;cursor:crosshair;pointer-events:none}.afw-recording-annotation-canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;pointer-events:none}.afw-recording-annotation-toolbar{position:fixed;left:50%;bottom:18px;z-index:2147483647;display:flex;flex-wrap:wrap;justify-content:center;box-sizing:border-box;gap:6px;align-items:center;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow:auto;transform:translateX(-50%);border-radius:24px;background:white;padding:8px;box-shadow:0 12px 28px rgba(0,0,0,.22);pointer-events:auto}.afw-recording-annotation-toolbar .afw-button{padding:7px 10px;font-size:12px;box-shadow:none}.afw-recording-toolbar-handle{border:0;border-radius:999px;background:#f5f5f5;color:#525252;cursor:grab;font:inherit;font-weight:800;padding:7px 10px;touch-action:none}.afw-recording-toolbar-handle:active{cursor:grabbing}.afw-recording-stop{background:#dc2626;color:white}
+.afw-recording-annotation{position:fixed;inset:0;z-index:2147483647;cursor:crosshair;pointer-events:none}.afw-recording-annotation-canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;pointer-events:none}.afw-recording-annotation-toolbar{position:fixed;left:50%;bottom:18px;z-index:2147483647;display:flex;flex-wrap:wrap;justify-content:center;box-sizing:border-box;gap:6px;align-items:center;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow:auto;transform:translateX(-50%);border-radius:24px;background:white;padding:8px;box-shadow:0 12px 28px rgba(0,0,0,.22);pointer-events:auto}.afw-recording-annotation-toolbar .afw-button{padding:7px 10px;font-size:12px;box-shadow:none}.afw-recording-toolbar-handle{display:grid;place-items:center;border:0;border-radius:999px;background:#f5f5f5;color:#525252;cursor:grab;font:inherit;padding:7px 10px;touch-action:none}.afw-recording-toolbar-handle:active{cursor:grabbing}.afw-recording-stop{background:#dc2626;color:white}
 .afw-inline-text-editor{position:absolute;z-index:2;box-sizing:border-box;min-width:48px;min-height:30px;overflow:hidden;resize:none;border:2px solid #ef4444;border-radius:8px;background:rgba(255,255,255,.94);padding:3px 6px;color:#111827;font-family:Inter,ui-sans-serif,system-ui,sans-serif;font-weight:700;line-height:1.2;outline:none;pointer-events:auto;white-space:pre}
 .afw-icon-text{display:inline-flex;align-items:center;gap:7px}.afw-icon-text .afw-action-icon{width:17px;height:17px}.afw-glass{border:1px solid rgba(255,255,255,.48);background:rgba(255,255,255,.62);backdrop-filter:blur(18px);box-shadow:0 18px 48px rgba(0,0,0,.14)}.afw-capture-choice{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.afw-capture-choice .afw-button{display:flex;align-items:center;justify-content:center;min-height:40px;border-radius:12px;padding:8px;font-size:12px}.afw-capture-choice .afw-action-icon{width:17px;height:17px}.afw-page-annotation-toolbar .afw-action-icon{width:18px;height:18px}.afw-page-annotation-toolbar .afw-icon-button{padding:8px 10px}
 .afw-action-copy{display:flex;gap:7px;align-items:center;justify-content:center;text-align:center}.afw-action-copy-label{font-size:12px;line-height:1.1}.afw-primary-actions .afw-icon-button{min-height:42px;padding:8px;border-radius:12px!important}.afw-primary-actions .afw-action-icon{width:17px;height:17px;flex:0 0 auto}.afw-recording-thumb{display:block;width:100%;height:100%;border-radius:13px;object-fit:cover;background:#111}
@@ -1994,7 +1996,7 @@ function createRecordingAnnotationOverlay(options: { onStop: () => void; microph
   function renderToolbar() {
     toolbar.replaceChildren(
       toolbarHandle(),
-      toolButton("Navigate", cursorIcon(), "navigate"),
+      toolButton("Navigate", navigateIcon(), "navigate"),
       toolButton("Select", cursorIcon(), "select"),
       toolButton("Draw", pencilIcon(), "draw"),
       toolButton("Circle", circleIcon(), "circle"),
@@ -2005,15 +2007,13 @@ function createRecordingAnnotationOverlay(options: { onStop: () => void; microph
       micButton(),
       displayAudioStatus,
       timer,
-      iconTextButton("Stop", stopIcon(), "afw-button afw-recording-stop", options.onStop, "Stop recording"),
+      iconButton("Stop recording", stopIcon(), options.onStop, "afw-button afw-recording-stop"),
     );
     refreshMode();
   }
 
   function toolbarHandle() {
-    const handle = button("Move", "afw-recording-toolbar-handle", undefined);
-    handle.setAttribute("aria-label", "Move recording toolbar");
-    handle.title = "Move recording toolbar";
+    const handle = iconButton("Move recording toolbar", moveIcon(), undefined, "afw-recording-toolbar-handle");
     handle.addEventListener("pointerdown", (event) => {
       if (event.isPrimary === false || event.button !== 0) return;
       if (cleanupToolbarDrag) return;
@@ -3732,6 +3732,14 @@ function chevronIcon() {
 
 function cursorIcon() {
   return lucideIcon("mouse-pointer-2", MousePointer2);
+}
+
+function navigateIcon() {
+  return lucideIcon("pointer", Pointer);
+}
+
+function moveIcon() {
+  return lucideIcon("move", Move);
 }
 
 function pencilIcon() {
