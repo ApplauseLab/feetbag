@@ -2730,6 +2730,19 @@ describe("mountFeedbackWidget", () => {
     const stop = toolbar.querySelector<HTMLButtonElement>(".afw-recording-stop");
     expect(stop).not.toBeNull();
     expect(getComputedStyle(stop!).display).not.toBe("none");
+    const visibleText = (control: Element) => Array.from(control.childNodes)
+      .filter((child) => !(child instanceof HTMLElement && child.classList.contains("afw-sr-only")))
+      .map((child) => child.textContent ?? "")
+      .join("")
+      .trim();
+    const iconName = (label: string) => buttonWithLabel(label).querySelector("svg")?.getAttribute("data-lucide");
+    expect(visibleText(stop!)).toBe("");
+    expect(stop!.querySelector("svg")?.getAttribute("data-lucide")).toBe("square");
+    const handle = toolbar.querySelector<HTMLButtonElement>(".afw-recording-toolbar-handle")!;
+    expect(visibleText(handle)).toBe("");
+    expect(handle.querySelector("svg")?.getAttribute("data-lucide")).toBe("move");
+    expect(iconName("Navigate")).toBe("pointer");
+    expect(iconName("Select")).toBe("mouse-pointer-2");
     expect(toolbar.querySelector(".afw-recording-timer")?.textContent).toBe("0:00");
     widget.unmount();
     Object.defineProperty(window, "innerWidth", { configurable: true, value: originalWidth });
