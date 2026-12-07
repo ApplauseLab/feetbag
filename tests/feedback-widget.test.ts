@@ -98,6 +98,22 @@ describe("mountFeedbackWidget", () => {
     }
   });
 
+  it("shows the logo trigger under the configured label without parsing markup", () => {
+    const widget = mountFeedbackWidget({ projectKey: "guardiola", environment: "staging", triggerLabel: "Send feedback" });
+    try {
+      const trigger = document.querySelector<HTMLButtonElement>(".afw-trigger")!;
+      const logo = trigger.querySelector("svg.afw-logo")!;
+
+      expect(trigger.getAttribute("aria-label")).toBe("Send feedback");
+      expect(trigger.textContent).toBe("Send feedback");
+      expect(logo.getAttribute("aria-hidden")).toBe("true");
+      expect([...logo.children].map((shape) => shape.tagName.toLowerCase())).toEqual(["rect", "path", "path"]);
+      expect(logo.querySelectorAll("path[d]").length).toBe(2);
+    } finally {
+      widget.unmount();
+    }
+  });
+
   it("shows and exports without feedback query params", async () => {
     window.history.pushState(null, "", "/orders/new");
     let downloadedBlob: Blob | null = null;
