@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/brand/icon-256.png" width="128" height="128" alt="Feetbag">
+</p>
+
 # Feetbag
 
 Local-only feedback capture for staging apps. It does not call an API or require auth.

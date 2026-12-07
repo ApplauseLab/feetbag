@@ -3,6 +3,10 @@ const html = () => new Response(Bun.file(new URL("./index.html", import.meta.url
   headers: { "content-type": "text/html; charset=utf-8" },
 });
 
+const brand = (file: string, type: string) => new Response(Bun.file(new URL(`../assets/brand/${file}`, import.meta.url)), {
+  headers: { "content-type": type },
+});
+
 const server = Bun.serve({
   port,
   routes: {
@@ -10,6 +14,9 @@ const server = Bun.serve({
     "/orders": html(),
     "/inventory": html(),
     "/activity": html(),
+    "/favicon.ico": brand("favicon.ico", "image/x-icon"),
+    "/feetbag-icon.svg": brand("feetbag-icon.svg", "image/svg+xml"),
+    "/apple-touch-icon.png": brand("apple-touch-icon.png", "image/png"),
     "/dist/index.js": new Response(Bun.file(new URL("../dist/index.js", import.meta.url)), {
       headers: { "content-type": "text/javascript; charset=utf-8" },
     }),
