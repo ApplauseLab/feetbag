@@ -49,16 +49,20 @@ Fetch-mode module blob URLs are released after import, failure, or cancellation.
 By default the loader reads:
 
 ```text
-https://yes6jdo7psprcjve4b4vhpwmgi0hgquo.lambda-url.eu-central-1.on.aws/channels/staging.json
+https://d468mdgbtgv4w.cloudfront.net/channels/staging.json
 ```
 
 You can pin a custom channel manifest or runtime URL per host app:
+
+Production uses `channel: "prod"`. Hosted code is delivered through CloudFront
+from private S3; feedback data stays local. See [AWS hosting](docs/HOSTED-RUNTIME.md)
+for infrastructure setup, deployment, and migration from the legacy Lambda URL.
 
 ```ts
 mountFeedbackWidget({
   projectKey: "guardiola",
   environment: "staging",
-  manifestUrl: "https://yes6jdo7psprcjve4b4vhpwmgi0hgquo.lambda-url.eu-central-1.on.aws/channels/staging.json",
+  manifestUrl: "https://d468mdgbtgv4w.cloudfront.net/channels/staging.json",
 });
 ```
 
@@ -66,7 +70,7 @@ mountFeedbackWidget({
 mountFeedbackWidget({
   projectKey: "guardiola",
   environment: "staging",
-  runtimeUrl: "https://yes6jdo7psprcjve4b4vhpwmgi0hgquo.lambda-url.eu-central-1.on.aws/releases/<git-sha>/index.js",
+  runtimeUrl: "https://d468mdgbtgv4w.cloudfront.net/releases/<git-sha>/index.js",
 });
 ```
 
@@ -113,8 +117,8 @@ Change the default for every host app with `DEFAULT_THEME` in `src/widget/theme.
 
 Apps using live updates must allow the hosted runtime origin:
 
-- `connect-src https://yes6jdo7psprcjve4b4vhpwmgi0hgquo.lambda-url.eu-central-1.on.aws` for the manifest request.
-- `script-src https://yes6jdo7psprcjve4b4vhpwmgi0hgquo.lambda-url.eu-central-1.on.aws` for direct ESM runtime imports.
+- `connect-src https://d468mdgbtgv4w.cloudfront.net` for manifest and runtime fetches.
+- `script-src https://d468mdgbtgv4w.cloudfront.net` for direct ESM runtime imports.
 - `script-src blob:` when using `runtimeLoadMode: "fetch"`.
 - `font-src https://fonts.gstatic.com` to use the Geist sans typeface. Without it, the widget falls back to local sans-serif fonts.
 - `blob:` if the app restricts media or download URLs.

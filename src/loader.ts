@@ -34,7 +34,7 @@ interface FeetbagRuntimeModule {
 }
 
 const defaultChannel = "staging";
-const defaultManifestBaseUrl = "https://yes6jdo7psprcjve4b4vhpwmgi0hgquo.lambda-url.eu-central-1.on.aws/channels";
+const defaultManifestBaseUrl = "https://d468mdgbtgv4w.cloudfront.net/channels";
 
 export function mountFeedbackWidget(config: LiveFeedbackWidgetConfig): MountedFeedbackWidget {
   if (config.enabled === false) return { unmount: () => undefined };

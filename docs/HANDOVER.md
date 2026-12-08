@@ -53,14 +53,16 @@ The demo is tracked under `demo/`; the runtime entry is no longer a monolith.
 | --- | --- |
 | Checked-out source | `git rev-parse HEAD`, diff, PR checks |
 | Staging runtime | `channels/staging.json` version and referenced bundle; compare to the intended merge SHA |
-| Lambda proxy | Deployed Lambda code/configuration and a browser fetch; runtime promotion does not deploy proxy source |
+| Production runtime | `channels/prod.json` version and referenced bundle; promotion is explicit |
+| CloudFront | `feetbag-runtime-cdn` stack outputs, distribution status, CORS/cache checks, and browser imports |
+| Legacy Lambda proxy | Compatibility endpoint for installed loaders; runtime promotion does not deploy proxy source |
 | Installed package | Consumer lockfile/registry metadata; `package.json` declares the source version only |
 | Local demo | URL's `runtime` selection, the serving process's working directory, and the built runtime |
 
 Default staging manifest:
 
 ```text
-https://yes6jdo7psprcjve4b4vhpwmgi0hgquo.lambda-url.eu-central-1.on.aws/channels/staging.json
+https://d468mdgbtgv4w.cloudfront.net/channels/staging.json
 ```
 
 Do not copy a deployment SHA into this document as an evergreen status claim.
