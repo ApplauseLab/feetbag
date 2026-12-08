@@ -3,7 +3,8 @@ import { mountFeedbackWidget } from "../src/index";
 import { waitUntil } from "./harness/wait";
 
 function click(name: string) {
-  const button = [...document.querySelectorAll("button")].find((item) => item.getAttribute("aria-label") === name || item.textContent === name);
+  const surface = document.querySelector(".afw-page-annotation") ?? document;
+  const button = [...surface.querySelectorAll("button")].find((item) => item.getAttribute("aria-label") === name || item.textContent === name);
   if (!button) throw new Error(`Missing button: ${name}`);
   button.click();
 }
@@ -43,6 +44,13 @@ function survivesRender(value: string) {
   click("Close Feetbag");
   click("Feetbag");
   expect(field().value).toBe(value);
+  const itemToggle = document.querySelector<HTMLButtonElement>(".afw-item-toggle[aria-expanded=true]");
+  if (itemToggle) {
+    const label = itemToggle.getAttribute("aria-label")!;
+    click(label);
+    click(label);
+    expect(field().value).toBe(value);
+  }
 }
 
 it("owns new, additional and edited element text across renders, and resets on save/cancel/re-pick", () => {
@@ -155,6 +163,24 @@ it("clear invalidates pending composition and allows a fresh capture", async () 
     click("Save");
     await waitUntil(() => !!document.querySelector(".afw-screenshot"));
     expect(document.querySelectorAll(".afw-item")).toHaveLength(1);
+  } finally { widget.unmount(); }
+});
+
+it("keeps an existing comment editor when capture completion expands another item", async () => {
+  const widget = mount();
+  try {
+    pick();
+    type("Original comment");
+    click("Add comment");
+    click("Edit");
+    type("Still editing while capture finishes");
+    await capture();
+    click("Save");
+    await waitUntil(() => !!document.querySelector(".afw-screenshot"));
+    click("Target");
+    expect(field().value).toBe("Still editing while capture finishes");
+    click("Save");
+    expect(document.querySelector(".afw-comment-text")?.textContent).toBe("Still editing while capture finishes");
   } finally { widget.unmount(); }
 });
 

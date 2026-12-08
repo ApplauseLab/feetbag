@@ -433,9 +433,6 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     expandedItem = isExpanded(target) ? null : target;
     if (expandedItem?.kind === "screenshot") activeScreenshotId = expandedItem.id;
     if (expandedItem?.kind === "recording") activeRecordingId = expandedItem.id;
-    addingCommentIndex = null;
-    editingComment = null;
-    screenshotNoteEditor = null;
     render();
   }
 
@@ -475,6 +472,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
               itemIconButton("Download screenshot", downloadIcon(), () => downloadScreenshot(state)),
               itemIconButton("Remove screenshot", trashIcon(), () => removeWithUndo("Screenshot removed", () => {
                 screenshotStates = screenshotStates.filter((item) => item.id !== state.id);
+                if (screenshotNoteEditor?.screenshotId === state.id) screenshotNoteEditor = null;
                 activeScreenshotId = screenshotStates[0]?.id ?? null;
                 expandedItem = null;
               }, () => revokeScreenshot(state))),
