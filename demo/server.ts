@@ -10,6 +10,9 @@ const brand = (file: string, type: string) => new Response(Bun.file(new URL(`../
 const server = Bun.serve({
   port,
   routes: {
+    "/shop.css": () => new Response(Bun.file(new URL("./shop.css", import.meta.url))),
+    "/shop.js": () => new Response(Bun.file(new URL("./shop.js", import.meta.url))),
+    "/shop-images/:name": (request) => new Response(Bun.file(new URL(`./images/${request.params.name}`, import.meta.url))),
     "/": html(),
     "/orders": html(),
     "/inventory": html(),

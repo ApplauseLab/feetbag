@@ -10,7 +10,7 @@ test("opens and closes the widget without touching the host page", async ({ page
   await expect(panel(page).getByText("Take a screenshot, record your screen, or pick an element to start.")).toBeVisible();
   await page.getByRole("button", { name: "Close Feetbag" }).click();
   await expect(panel(page)).toBeHidden();
-  await expect(page.getByRole("heading", { name: "Orders in motion." })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "The everyday bestsellers." })).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -19,7 +19,7 @@ test("comments on a picked element and exports it in a valid ZIP", async ({ page
   await openDemo(page, "/orders", session);
   await openPanel(page);
 
-  await commentOnElement(page, page.getByRole("button", { name: "Submit order" }), "Submit label is unclear");
+  await commentOnElement(page, page.getByRole("button", { name: "Add Everyday Tote to bag" }), "Add-to-bag label is unclear");
 
   await expect(panel(page).getByText("Elements · 1", { exact: false })).toBeVisible();
   const zip = await exportZip(page, "Export 1 item");
@@ -35,14 +35,14 @@ test("comments on a picked element and exports it in a valid ZIP", async ({ page
   });
   expect(payload.page.route).toContain("/orders");
   expect(payload.elementComments).toHaveLength(1);
-  expect(payload.elementComments[0].comments).toEqual(["Submit label is unclear"]);
-  expect(payload.elementComments[0].element.text).toContain("Submit order");
+  expect(payload.elementComments[0].comments).toEqual(["Add-to-bag label is unclear"]);
+  expect(payload.elementComments[0].element.text).toContain("Add Everyday Tote to bag");
 });
 
 test("edits a comment and restores a removed element with undo", async ({ page }, testInfo) => {
   await openDemo(page, "/orders", uniqueSession(testInfo));
   await openPanel(page);
-  await commentOnElement(page, page.getByRole("button", { name: "Save draft" }), "First take");
+  await commentOnElement(page, page.getByRole("button", { name: "Add Ceramic Mug to bag" }), "First take");
 
   await panel(page).getByRole("button", { name: "Edit" }).click();
   const editor = panel(page).getByRole("textbox").last();
@@ -61,9 +61,9 @@ test("restores the draft across navigation and reload, then clears it after conf
   const session = uniqueSession(testInfo);
   await openDemo(page, "/orders", session);
   await openPanel(page);
-  await commentOnElement(page, page.getByRole("button", { name: "Submit order" }), "Persist me");
+  await commentOnElement(page, page.getByRole("button", { name: "Add Everyday Tote to bag" }), "Persist me");
 
-  await page.getByRole("link", { name: "Inventory" }).click();
+  await page.getByRole("navigation").getByRole("link", { name: "Shop all" }).click();
   await expect(page).toHaveURL(/\/inventory\?/);
   await openPanel(page);
   await expect(panel(page).getByText("Persist me")).toBeVisible();
@@ -91,7 +91,7 @@ test("keeps feedback sessions isolated from each other", async ({ page }, testIn
   const session = uniqueSession(testInfo);
   await openDemo(page, "/orders", `${session}-a`);
   await openPanel(page);
-  await commentOnElement(page, page.getByRole("button", { name: "Submit order" }), "Only in session A");
+  await commentOnElement(page, page.getByRole("button", { name: "Add Everyday Tote to bag" }), "Only in session A");
 
   await openDemo(page, "/orders", `${session}-b`);
   await openPanel(page);
