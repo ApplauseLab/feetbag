@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/brand/icon-256.png" width="128" height="128" alt="Feetbag">
+  <img src="assets/brand/green-gradient/icon-256.png" width="128" height="128" alt="Feetbag">
 </p>
 
 # Feetbag

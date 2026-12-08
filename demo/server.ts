@@ -3,7 +3,7 @@ const html = () => new Response(Bun.file(new URL("./index.html", import.meta.url
   headers: { "content-type": "text/html; charset=utf-8" },
 });
 
-const brand = (file: string, type: string) => new Response(Bun.file(new URL(`../assets/brand/${file}`, import.meta.url)), {
+const brand = (file: string, type: string) => new Response(Bun.file(new URL(`../assets/brand/green-gradient/${file}`, import.meta.url)), {
   headers: { "content-type": type },
 });
 

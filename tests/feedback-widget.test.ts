@@ -128,8 +128,8 @@ describe("mountFeedbackWidget", () => {
       expect(trigger.getAttribute("aria-label")).toBe("Send feedback");
       expect(trigger.textContent).toBe("Send feedback");
       expect(logo.getAttribute("aria-hidden")).toBe("true");
-      expect([...logo.children].map((shape) => shape.tagName.toLowerCase())).toEqual(["rect", "path", "path"]);
-      expect(logo.querySelectorAll("path[d]").length).toBe(2);
+      expect([...logo.children].map((shape) => shape.tagName.toLowerCase())).toEqual(["rect", "path"]);
+      expect(logo.querySelectorAll("path[d]").length).toBe(1);
     } finally {
       widget.unmount();
     }
