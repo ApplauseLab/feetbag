@@ -103,5 +103,21 @@ it("releases the fetched module URL when the module interface is invalid", async
   expect(revoked).toEqual([url]);
 });
 
+it("does not leak a module URL when caller cancellation races with body completion", async () => {
+  const caller = new AbortController();
+  const created: string[] = [];
+  const revoked: string[] = [];
+  globalThis.fetch = (async () => ({ ok: true, text: async () => {
+    // Let the response continuation run, then cancel before its result is delivered.
+    queueMicrotask(() => queueMicrotask(() => caller.abort()));
+    return "export const ignored = true;";
+  } })) as unknown as typeof fetch;
+  URL.createObjectURL = () => { created.push("blob:race"); return "blob:race"; };
+  URL.revokeObjectURL = url => { revoked.push(url); };
+  mount({ projectKey: "race", runtimeUrl: "https://example.test/runtime.js", runtimeLoadMode: "fetch", runtimeRequestInit: { signal: caller.signal } });
+  await tick();
+  expect(revoked).toEqual(created);
+});
+
 // Keep warnings muted only for this file's failure-path tests.
 afterAll(() => warn.mockRestore());
