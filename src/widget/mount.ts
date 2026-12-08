@@ -56,27 +56,13 @@ import {
   stopIcon,
   trashIcon,
 } from "./icons";
-import { stopStreams, tracksByKind } from "../capture/streams";
 import { captureScreenStill, releaseSharedScreenCapture } from "../capture/screen-capture";
 import { cropScreenshotCapture, selectScreenshotArea } from "../capture/area-selection";
 import { startElementPicker } from "../capture/element-picker";
 import { blobToDataUrl } from "../capture/image";
 import { composeScreenshotBlob } from "../annotation/render";
 import { annotateCaptureOnPage } from "../annotation/screenshot-editor";
-import { createRecordingAnnotationOverlay, type RecordingAnnotationOverlay } from "../annotation/recording-overlay";
-import {
-  authoritativeRecordingMimeType,
-  clearRecorderHandlers,
-  createRecordingOutput,
-  getMicrophoneCapture,
-  liveDisplayVideoTrack,
-  RECORDING_CAPTURE_OPTIONS,
-  recordingExtension,
-  recordingStartupError,
-  safelyDisconnect,
-  selectRecordingFormat,
-  type RecordingOutput,
-} from "../recording/media";
+import { recordingSupported, startRecordingSession, type RecordingSession } from "../recording/session";
 import { createZip, type ZipFileEntry } from "../export/zip";
 
 type ExpandedItem =
@@ -94,34 +80,6 @@ const undoWindowMs = 6000;
 
 function expandedItemKey(item: ExpandedItem) {
   return item.kind === "element" ? `element:${item.index}` : `${item.kind}:${item.id}`;
-}
-
-interface RecordingSession {
-  readonly id: string;
-  readonly displayStream: MediaStream;
-  readonly microphoneStream: MediaStream | null;
-  readonly generatedStream: MediaStream | null;
-  readonly mixedStream: MediaStream | null;
-  readonly outputStream: MediaStream;
-  readonly overlay: RecordingAnnotationOverlay | null;
-  readonly video: HTMLVideoElement | null;
-  readonly recorder: MediaRecorder;
-  readonly chunks: Blob[];
-  readonly startedAt: number;
-  readonly audioSources: Array<"microphone" | "display">;
-  readonly microphoneCaptured: boolean;
-  readonly displayAudioCaptured: boolean;
-  readonly microphoneGain: GainNode | null;
-  readonly audioContext: AudioContext | null;
-  readonly audioNodes: AudioNode[];
-  readonly stopOutput: () => void;
-  readonly startedPage: FeedbackPageContext;
-  endedAt: number | null;
-  endedPage: FeedbackPageContext | null;
-  stopRequested: boolean;
-  finalized: boolean;
-  cleaned: boolean;
-  failed: boolean;
 }
 
 interface FeedbackExportSnapshot {
@@ -147,8 +105,6 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   let selectedElement: FeedbackSelectedElement | null = null;
   let selectedElementPage: FeedbackPageContext | null = null;
   let elementComments: FeedbackElementComment[] = [];
-  let recording = false;
-  let recordingStarting = false;
   let recordingError: string | null = null;
   let screenshotError: string | null = null;
   let recordingStates: RecordingState[] = [];
@@ -156,10 +112,8 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   let activeRecordingId: string | null = null;
   let activeScreenshotId: string | null = null;
   let recordingSession: RecordingSession | null = null;
-  let recordingTimer: number | null = null;
   let unmounted = false;
   let stopPicker: (() => void) | null = null;
-  let cancelRecordingStartup: (() => void) | null = null;
   let lastExportSnapshot: FeedbackExportSnapshot | null = null;
   let addingCommentIndex: number | null = null;
   let editingComment: { readonly elementIndex: number; readonly commentIndex: number } | null = null;
@@ -313,13 +267,13 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   }
 
   function actions() {
-    const recordingFinishing = Boolean(recordingSession?.stopRequested);
+    const phase = recordingSession?.phase() ?? "ended";
     const recordingAction = actionIconButton(
-      recording ? "Stop recording" : recordingStarting ? "Starting recording" : recordingFinishing ? "Finishing recording" : "Add recording",
-      recording ? stopIcon() : recordingIcon(),
-      recording ? stopRecording : () => void startRecording(),
+      { recording: "Stop recording", starting: "Starting recording", finishing: "Finishing recording", ended: "Add recording" }[phase],
+      phase === "recording" ? stopIcon() : recordingIcon(),
+      phase === "recording" ? () => recordingSession?.stop() : startRecording,
     );
-    recordingAction.disabled = recordingStarting || recordingFinishing;
+    recordingAction.disabled = phase === "starting" || phase === "finishing";
     return node("div", { className: "afw-primary-actions" }, [
       actionIconButton("Add screenshot", screenshotIcon(), () => {
         showScreenshotChoices = !showScreenshotChoices;
@@ -785,157 +739,43 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     });
   }
 
-  async function startRecording() {
-    if (recording || recordingStarting || recordingSession) return;
-    if (!navigator.mediaDevices?.getDisplayMedia || typeof MediaRecorder === "undefined") {
+  function startRecording() {
+    if (recordingSession && recordingSession.phase() !== "ended") return;
+    if (!recordingSupported()) {
       recordingError = "Screen recording is not supported by this browser.";
       render();
       return;
     }
-    recordingStarting = true;
     recordingError = null;
     showScreenshotChoices = false;
-    render();
-
-    let displayStream: MediaStream | null = null;
-    let microphoneStream: MediaStream | null = null;
-    let output: RecordingOutput | null = null;
-    let overlay: RecordingAnnotationOverlay | null = null;
-    let recorder: MediaRecorder | null = null;
-    let session: RecordingSession | null = null;
-    let displayEnded = false;
-    let startupCancelled = false;
-    let outputStopped = false;
-    let overlayRemoved = false;
-    let recorderHandlersCleared = false;
-    let audioContextClosed = false;
-    const stoppedTracks = new Set<MediaStreamTrack>();
-    const disconnectedNodes = new Set<AudioNode>();
-    const cleanupStartup = () => {
-      startupCancelled = true;
-      if (!unmounted) root.style.display = "";
-      if (session?.cleaned) return;
-      if (recorder && !recorderHandlersCleared) {
-        recorderHandlersCleared = true;
-        clearRecorderHandlers(recorder);
-      }
-      if (overlay && !overlayRemoved) {
-        overlayRemoved = true;
-        overlay.remove();
-      }
-      if (output && !outputStopped) {
-        outputStopped = true;
-        output.stop();
-        if (output.video) output.video.srcObject = null;
-      }
-      [output?.mixedStream, output?.generatedStream, microphoneStream, displayStream].forEach((stream) => stream?.getTracks().forEach((track) => {
-        if (stoppedTracks.has(track)) return;
-        stoppedTracks.add(track);
-        track.stop();
-      }));
-      output?.audioNodes.forEach((node) => {
-        if (disconnectedNodes.has(node)) return;
-        disconnectedNodes.add(node);
-        safelyDisconnect(node);
-      });
-      if (output?.audioContext && !audioContextClosed) {
-        audioContextClosed = true;
-        void output.audioContext.close().catch(() => undefined);
-      }
-      if (session) session.cleaned = true;
-    };
-    cancelRecordingStartup = cleanupStartup;
-    try {
-      displayStream = await navigator.mediaDevices.getDisplayMedia(RECORDING_CAPTURE_OPTIONS);
-      const displayVideoTrack = liveDisplayVideoTrack(displayStream);
-      let rejectDisplayEnded!: (reason: Error) => void;
-      const displayEndedSignal = new Promise<never>((_, reject) => { rejectDisplayEnded = reject; });
-      displayVideoTrack.addEventListener?.("ended", () => {
-        displayEnded = true;
-        if (session) requestRecordingStop(session);
-        else rejectDisplayEnded(new Error("The shared display ended before recording started."));
-      }, { once: true });
-      if (startupCancelled || unmounted) throw new Error("Recording was cancelled.");
-      const microphoneCapture = getMicrophoneCapture().then((stream) => {
-        if (!stream || (!startupCancelled && !unmounted && !displayEnded)) return stream;
-        stopStreams(stream);
-        return null;
-      });
-      microphoneStream = await Promise.race([microphoneCapture, displayEndedSignal]);
-      if (startupCancelled || unmounted || displayEnded) throw new Error("The shared display ended before recording started.");
-      const format = selectRecordingFormat();
-      output = await createRecordingOutput(displayStream, microphoneStream);
-      liveDisplayVideoTrack(displayStream);
-      if (startupCancelled || unmounted || displayEnded) throw new Error("The shared display ended before recording started.");
-      overlay = createRecordingAnnotationOverlay({
-        onStop: () => stopRecording(),
-        microphoneAvailable: output.audioSources.includes("microphone"),
-        displayAudioAvailable: output.audioSources.includes("display"),
-        onMicrophoneEnabled: (enabled) => {
-          const gain = recordingSession?.microphoneGain;
-          if (gain) gain.gain.value = enabled ? 1 : 0;
-          else tracksByKind(microphoneStream, "audio").forEach((track) => { track.enabled = enabled; });
-        },
-      });
-      recorder = format.mimeType ? new MediaRecorder(output.stream, { mimeType: format.mimeType }) : new MediaRecorder(output.stream);
-      liveDisplayVideoTrack(displayStream);
-      if (startupCancelled || unmounted || displayEnded) throw new Error("The shared display ended before recording started.");
-      const startedSession: RecordingSession = {
-        id: `recording-session-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-        displayStream,
-        microphoneStream,
-        generatedStream: output.generatedStream,
-        mixedStream: output.mixedStream,
-        outputStream: output.stream,
-        overlay,
-        video: output.video,
-        recorder,
-        chunks: [],
-        startedAt: Date.now(),
-        audioSources: output.audioSources,
-        microphoneCaptured: output.audioSources.includes("microphone"),
-        displayAudioCaptured: output.audioSources.includes("display"),
-        microphoneGain: output.microphoneGain,
-        audioContext: output.audioContext,
-        audioNodes: output.audioNodes,
-        stopOutput: output.stop,
-        startedPage: pageContext(),
-        endedAt: null,
-        endedPage: null,
-        stopRequested: false,
-        finalized: false,
-        cleaned: false,
-        failed: false,
-      };
-      session = startedSession;
-      recorder.ondataavailable = (event) => {
-        if (!startedSession.finalized && event.data.size > 0) startedSession.chunks.push(event.data);
-      };
-      recorder.onerror = () => {
-        if (startedSession.finalized) return;
-        startedSession.failed = true;
-        recordingError = "The browser recorder failed. Try sharing the screen again.";
-        requestRecordingStop(startedSession);
-      };
-      recorder.onstop = () => finalizeRecordingSession(startedSession);
-      recorder.start();
-      if (startedSession.finalized || displayEnded) throw new Error("The shared display ended before recording started.");
-      root.style.display = "none";
-      recordingSession = startedSession;
-      if (cancelRecordingStartup === cleanupStartup) cancelRecordingStartup = null;
-      recording = true;
-      recordingStarting = false;
-      startRecordingTimer(startedSession);
-      render();
-    } catch (error) {
-      cleanupStartup();
-      if (cancelRecordingStartup === cleanupStartup) cancelRecordingStartup = null;
-      recordingStarting = false;
-      if (!unmounted) {
-        recordingError = recordingStartupError(error);
+    recordingSession = startRecordingSession({
+      onChange: (session) => {
+        syncRecordingSession(session);
         render();
-      }
-    }
+      },
+      onRecorded: (session, recording) => {
+        syncRecordingSession(session);
+        const nextState: RecordingState = {
+          ...recording,
+          id: `recording-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+          url: URL.createObjectURL(recording.blob),
+          contentType: recording.mimeType,
+          createdAt: new Date().toISOString(),
+        };
+        recordingStates = [nextState, ...recordingStates];
+        activeRecordingId = nextState.id;
+        expandedItem = { kind: "recording", id: nextState.id };
+        commitFeedback();
+      },
+    });
+    render();
+  }
+
+  function syncRecordingSession(session: RecordingSession) {
+    const phase = session.phase();
+    recordingError = session.error();
+    root.style.display = phase === "recording" ? "none" : "";
+    if (phase === "ended" && recordingSession === session) recordingSession = null;
   }
 
   async function captureScreenshot(captureMode: "full" | "selection") {
@@ -987,136 +827,6 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
       open = true;
       render();
     }
-  }
-
-  function stopRecording() {
-    if (recordingSession) requestRecordingStop(recordingSession);
-  }
-
-  function requestRecordingStop(session: RecordingSession, discard = false) {
-    if (session.finalized) return;
-    if (session.stopRequested) {
-      if (discard) {
-        session.finalized = true;
-        clearRecorderHandlers(session.recorder);
-        cleanupRecordingSession(session);
-      }
-      return;
-    }
-    session.endedAt = Date.now();
-    session.endedPage = pageContext();
-    session.stopRequested = true;
-    stopRecordingTimer();
-    recording = false;
-    if (!unmounted) root.style.display = "";
-    session.overlay?.remove();
-    if (!unmounted) render();
-    if (discard) {
-      session.finalized = true;
-      clearRecorderHandlers(session.recorder);
-      if (session.recorder.state !== "inactive") {
-        try { session.recorder.stop(); } catch { /* Cleanup below owns all resources. */ }
-      }
-      cleanupRecordingSession(session);
-      return;
-    }
-    if (session.recorder.state !== "inactive") {
-      try {
-        session.recorder.stop();
-        return;
-      } catch {
-        recordingError = "The recording could not be stopped cleanly. No recording was added.";
-      }
-    }
-    finalizeRecordingSession(session);
-  }
-
-  function finalizeRecordingSession(session: RecordingSession) {
-    if (session.finalized) return;
-    if (session.endedAt === null) {
-      session.endedAt = Date.now();
-      session.endedPage = pageContext();
-    }
-    session.finalized = true;
-    clearRecorderHandlers(session.recorder);
-    const chunks = session.chunks.filter((chunk) => chunk.size > 0);
-    const durationMs = Math.max(0, session.endedAt - session.startedAt);
-    cleanupRecordingSession(session);
-    if (session.failed) {
-      if (!unmounted) render();
-      return;
-    }
-    if (unmounted || chunks.length === 0) {
-      if (!unmounted) {
-        recordingError = "The browser produced an empty recording. Nothing was added; try recording again.";
-        render();
-      }
-      return;
-    }
-    const mimeType = authoritativeRecordingMimeType(session.recorder, chunks);
-    const extension = recordingExtension(mimeType);
-    if (!mimeType || !extension) {
-      recordingError = "The browser did not identify a supported recording format. No recording was added; try a current Chromium browser.";
-      render();
-      return;
-    }
-    const blob = new Blob(chunks, { type: mimeType });
-    if (blob.size === 0) {
-      recordingError = "The browser produced an empty recording. Nothing was added; try recording again.";
-      render();
-      return;
-    }
-    const nextState: RecordingState = {
-      id: `recording-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-      blob,
-      url: URL.createObjectURL(blob),
-      contentType: mimeType,
-      durationMs,
-      createdAt: new Date().toISOString(),
-      extension,
-      mimeType,
-      audioSources: session.audioSources,
-      microphoneCaptured: session.microphoneCaptured,
-      displayAudioCaptured: session.displayAudioCaptured,
-      startedPage: session.startedPage,
-      endedPage: session.endedPage!,
-    };
-    recordingStates = [nextState, ...recordingStates];
-    activeRecordingId = nextState.id;
-    expandedItem = { kind: "recording", id: nextState.id };
-    recordingError = null;
-    commitFeedback();
-  }
-
-  function cleanupRecordingSession(session: RecordingSession) {
-    if (session.cleaned) return;
-    session.cleaned = true;
-    if (recordingSession === session) recordingSession = null;
-    recording = false;
-    stopRecordingTimer();
-    if (!unmounted) root.style.display = "";
-    session.stopOutput();
-    session.overlay?.remove();
-    stopStreams(session.outputStream, session.mixedStream, session.generatedStream, session.microphoneStream, session.displayStream);
-    session.audioNodes.forEach((node) => safelyDisconnect(node));
-    if (session.audioContext) void session.audioContext.close().catch(() => undefined);
-    if (session.video) session.video.srcObject = null;
-  }
-
-  function startRecordingTimer(session: RecordingSession) {
-    stopRecordingTimer();
-    const update = () => {
-      if (recordingSession !== session || session.finalized || unmounted) return;
-      session.overlay?.updateElapsed(Date.now() - session.startedAt);
-    };
-    update();
-    recordingTimer = window.setInterval(update, 1000);
-  }
-
-  function stopRecordingTimer() {
-    if (recordingTimer === null) return;
-    window.clearInterval(recordingTimer);
-    recordingTimer = null;
   }
 
   function downloadRecording(state: RecordingState) {
@@ -1368,10 +1078,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
       unmounted = true;
       teardownController.abort();
       stopPicker?.();
-      stopRecordingTimer();
-      cancelRecordingStartup?.();
-      cancelRecordingStartup = null;
-      if (recordingSession) requestRecordingStop(recordingSession, true);
+      recordingSession?.discard();
       releaseSharedScreenCapture(screenshotCaptureOwner);
       finalizePendingUndo();
       recordingStates.forEach(revokeRecording);
