@@ -8,6 +8,64 @@ const empty: FeedbackDraft = { elementComments: [], screenshots: [], recordings:
 const edited: FeedbackDraft = { ...empty, activeScreenshotId: "changed" };
 
 describe("draft persistence", () => {
+  it("keeps edits made while a clear is waiting for storage", async () => {
+    let current = empty;
+    const persistence = createDraftPersistence({ identity, snapshot: () => current, onHydrate: () => undefined, onChange: () => undefined });
+    try {
+      await persistence.ready;
+      const clearing = persistence.clear(() => { current = empty; });
+      // Let clear enqueue its transaction, but keep IndexedDB completion pending.
+      await Promise.resolve();
+      current = edited;
+      persistence.save();
+      expect(await clearing).toBe(false);
+      expect(current).toEqual(edited);
+      const stored = await openFeedbackDraft<FeedbackDraft>(identity);
+      expect(await stored.load()).toEqual(edited);
+    } finally { persistence.dispose(); }
+  });
+
+  it("keeps edits made before clear has finished waiting for hydration", async () => {
+    let current = empty;
+    const persistence = createDraftPersistence({ identity, snapshot: () => current, onHydrate: () => undefined, onChange: () => undefined });
+    try {
+      const clearing = persistence.clear();
+      current = edited;
+      persistence.save();
+      expect(await clearing).toBe(false);
+      const stored = await openFeedbackDraft<FeedbackDraft>(identity);
+      expect(await stored.load()).toEqual(edited);
+    } finally { persistence.dispose(); }
+  });
+
+  it("clears early edits that preceded the clear request", async () => {
+    const persistence = createDraftPersistence({ identity, snapshot: () => edited, onHydrate: () => undefined, onChange: () => undefined });
+    try {
+      persistence.save();
+      expect(await persistence.clear()).toBe(true);
+      const stored = await openFeedbackDraft<FeedbackDraft>(identity);
+      expect(await stored.load()).toBeNull();
+    } finally { persistence.dispose(); }
+  });
+
+  it("resets the live draft before exposing clear completion to later edits", async () => {
+    let current = edited;
+    const persistence = createDraftPersistence({ identity, snapshot: () => current, onHydrate: () => undefined, onChange: () => undefined });
+    try {
+      await persistence.ready;
+      const clearing = persistence.clear(() => { current = empty; });
+      await clearing.then(() => {
+        expect(current).toEqual(empty);
+        current = edited;
+        persistence.save();
+      });
+      expect(await clearing).toBe(true);
+      expect(current).toEqual(edited);
+      const stored = await openFeedbackDraft<FeedbackDraft>(identity);
+      expect(await stored.load()).toEqual(edited);
+    } finally { persistence.dispose(); }
+  });
+
   it("loads stored feedback and reports its session identity", async () => {
     const stored = await openFeedbackDraft<FeedbackDraft>(identity);
     await stored.save(edited);
