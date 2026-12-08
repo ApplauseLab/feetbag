@@ -36,7 +36,7 @@ export function boxAnnotation(kind: "circle" | "rectangle" | "arrow", start: { x
   return { id, kind, x, y, width, height };
 }
 
-export function findAnnotationAtPoint(annotations: ScreenshotAnnotation[], point: { x: number; y: number }, displayScaleX = 1, displayScaleY = 1) {
+export function findAnnotationAtPoint(annotations: readonly ScreenshotAnnotation[], point: { x: number; y: number }, displayScaleX = 1, displayScaleY = 1) {
   return [...annotations].reverse().find((annotation) => annotationContainsPoint(annotation, point, displayScaleX, displayScaleY));
 }
 

@@ -4,7 +4,7 @@ import { arrowIcon, checkIcon, circleIcon, cursorIcon, pencilIcon, rectangleIcon
 import { createAnnotationCanvas, type AnnotationTool } from "./canvas";
 import { eventPointToImagePoint } from "./render";
 
-export function annotateCaptureOnPage(capture: FeedbackScreenshotCapture, initialAnnotations: ScreenshotAnnotation[] = [], signal?: AbortSignal): Promise<ScreenshotAnnotation[] | null> {
+export function annotateCaptureOnPage(capture: FeedbackScreenshotCapture, initialAnnotations: readonly ScreenshotAnnotation[] = [], signal?: AbortSignal): Promise<ScreenshotAnnotation[] | null> {
   return new Promise((resolve) => {
     if (signal?.aborted) return resolve(null);
     const overlay = node("div", { className: "afw-page-annotation" }) as HTMLDivElement;
@@ -15,8 +15,6 @@ export function annotateCaptureOnPage(capture: FeedbackScreenshotCapture, initia
     const cancel = button("Cancel", "afw-button secondary afw-page-annotation-cancel", () => finish(null));
     const imageUrl = URL.createObjectURL(capture.blob);
     const imageSize = { width: capture.width, height: capture.height };
-    let toolbarPressActive = false;
-    let toolbarRefreshPending = false;
     let finished = false;
     const displayScale = () => {
       const rect = canvas.getBoundingClientRect();
@@ -35,11 +33,7 @@ export function annotateCaptureOnPage(capture: FeedbackScreenshotCapture, initia
         motion: "mapped",
         textEditor: { parent: stage, imageSize: () => imageSize },
       },
-      onToolChange: (_tool, change) => {
-        // Rebuilding the toolbar while one of its buttons is being pressed would swallow that click.
-        toolbarRefreshPending = change.reason === "text-commit" && change.trigger === "blur" && (toolbarPressActive || change.nextFocus instanceof Node && toolbar.contains(change.nextFocus));
-        if (!toolbarRefreshPending) renderToolbar();
-      },
+      onToolChange: () => refreshTools(),
     });
     const onAbort = () => finish(null);
     const onResize = () => {
@@ -60,25 +54,6 @@ export function annotateCaptureOnPage(capture: FeedbackScreenshotCapture, initia
     renderToolbar();
 
     window.addEventListener("resize", onResize);
-    toolbar.addEventListener("pointerdown", () => {
-      toolbarPressActive = true;
-    });
-    toolbar.addEventListener("mousedown", () => {
-      toolbarPressActive = true;
-    });
-    toolbar.addEventListener("click", () => {
-      toolbarPressActive = false;
-      if (!toolbarRefreshPending) return;
-      toolbarRefreshPending = false;
-      if (!finished) renderToolbar();
-    });
-    toolbar.addEventListener("focusout", (event) => {
-      if (!toolbarRefreshPending || event.relatedTarget instanceof Node && toolbar.contains(event.relatedTarget)) return;
-      toolbarPressActive = false;
-      toolbarRefreshPending = false;
-      if (!finished) renderToolbar();
-    });
-
     function renderToolbar() {
       toolbar.replaceChildren(
         toolButton("Select", cursorIcon(), "select"),
@@ -88,14 +63,23 @@ export function annotateCaptureOnPage(capture: FeedbackScreenshotCapture, initia
         toolButton("Arrow", arrowIcon(), "arrow"),
         toolButton("Text", textIcon(), "text"),
         iconButton("Undo", undoIcon(), () => annotationCanvas.undo()),
-        iconTextButton("Save", checkIcon(), "afw-button afw-page-annotation-save", () => finish(annotationCanvas.annotations())),
+        iconTextButton("Save", checkIcon(), "afw-button afw-page-annotation-save", () => finish([...annotationCanvas.annotations()])),
       );
+      refreshTools();
     }
 
     function toolButton(label: string, icon: SVGSVGElement, tool: AnnotationTool) {
       const element = iconButton(label, icon, () => annotationCanvas.setTool(tool));
-      element.className = annotationCanvas.tool() === tool ? "afw-button afw-icon-button" : "afw-button secondary afw-icon-button";
+      element.dataset.annotationTool = tool;
       return element;
+    }
+
+    // Tool buttons are restyled in place: rebuilding them while one is being pressed would swallow that click.
+    function refreshTools() {
+      const active = annotationCanvas.tool();
+      toolbar.querySelectorAll<HTMLButtonElement>("[data-annotation-tool]").forEach((element) => {
+        element.className = element.dataset.annotationTool === active ? "afw-button afw-icon-button" : "afw-button secondary afw-icon-button";
+      });
     }
 
     function resizeCanvas() {

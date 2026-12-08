@@ -58,7 +58,7 @@ test("draws on the page while recording, keeps drawings per route, and removes t
   await expect.poll(() => inkedPixels(canvas)).toBe(oneShape);
 
   await toolbar.getByRole("button", { name: "Select" }).click();
-  await clickOn(page, canvas, [0.3, 0.4]);
+  await clickOn(page, canvas, [0.4, 0.4]);
   await page.keyboard.press("Delete");
   expect(await inkedPixels(canvas)).toBe(0);
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { createAnnotationCanvas, type AnnotationCanvasOptions, type AnnotationTool, type AnnotationToolChange } from "../src/annotation/canvas";
+import { createAnnotationCanvas, type AnnotationCanvasOptions, type AnnotationTool } from "../src/annotation/canvas";
 import type { ScreenshotAnnotation } from "../src/index";
 
 const rectangle: ScreenshotAnnotation = { id: "rectangle", kind: "rectangle", x: 100, y: 100, width: 80, height: 40 };
@@ -14,7 +14,7 @@ describe("annotation canvas", () => {
 
       expect(shapes(editor)).toEqual([{ kind: "rectangle", x: 20, y: 20, width: 100, height: 60 }]);
       expect(editor.annotations.tool()).toBe("select");
-      expect(editor.toolChanges.at(-1)).toEqual(["select", { reason: "gesture" }]);
+      expect(editor.toolChanges).toEqual(["select"]);
       expect(editor.annotations.deleteSelected()).toBe(true);
       expect(editor.annotations.annotations()).toEqual([]);
     });
@@ -80,18 +80,92 @@ describe("annotation canvas", () => {
       expect(editor.annotations.tool()).toBe("select");
     });
 
-    it("adds typed text where the canvas was clicked and reports how the editor was left", () => {
+    it("ends a shape where the pointer is released, even without a final move", () => {
+      const editor = imageEditor({ tool: "rectangle" });
+      pointer(editor.canvas, "pointerdown", { x: 10, y: 10 });
+      pointer(editor.canvas, "pointermove", { x: 30, y: 30 });
+
+      pointer(editor.canvas, "pointerup", { x: 60, y: 40 });
+
+      expect(shapes(editor)).toEqual([{ kind: "rectangle", x: 20, y: 20, width: 100, height: 60 }]);
+    });
+
+    it("does not turn a click with the draw tool into a stroke", () => {
+      const editor = imageEditor({ tool: "draw" });
+
+      click(editor.canvas, { x: 40, y: 40 });
+
+      expect(editor.annotations.annotations()).toEqual([]);
+    });
+
+    it("measures the click-versus-drag threshold on screen, not in image pixels", () => {
+      const editor = imageEditor({ tool: "select", annotations: [rectangle] });
+
+      drag(editor.canvas, { x: 60, y: 60 }, { x: 63, y: 60 });
+
+      expect(editor.annotations.annotations()).toEqual([rectangle]);
+    });
+
+    it("keeps the selection when another tool is picked, and drops it on a click elsewhere", () => {
+      const editor = imageEditor({ tool: "select", annotations: [rectangle, note] });
+      click(editor.canvas, { x: 60, y: 60 });
+      editor.annotations.setTool("draw");
+      expect(editor.annotations.deleteSelected()).toBe(true);
+
+      click(editor.canvas, { x: 160, y: 155 });
+      click(editor.canvas, { x: 20, y: 20 });
+
+      expect(editor.annotations.deleteSelected()).toBe(false);
+      expect(editor.annotations.annotations()).toEqual([note]);
+    });
+
+    it("leaves history alone when text is committed unchanged", () => {
+      const editor = imageEditor({ tool: "rectangle", annotations: [note] });
+      drag(editor.canvas, { x: 10, y: 10 }, { x: 60, y: 40 });
+      editor.canvas.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: 160, clientY: 155 }));
+
+      editor.parent.querySelector("textarea")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true }));
+      editor.annotations.undo();
+
+      expect(editor.annotations.annotations()).toEqual([note]);
+    });
+
+    it("clears the selection on undo", () => {
+      const editor = imageEditor({ tool: "rectangle", annotations: [rectangle] });
+      drag(editor.canvas, { x: 150, y: 100 }, { x: 190, y: 140 });
+      click(editor.canvas, { x: 60, y: 60 });
+
+      editor.annotations.undo();
+
+      expect(editor.annotations.deleteSelected()).toBe(false);
+      expect(editor.annotations.annotations()).toEqual([rectangle]);
+    });
+
+    it("abandons a move when the shape is deleted or undone mid-drag", () => {
+      const editor = imageEditor({ tool: "draw", annotations: [rectangle] });
+      pointer(editor.canvas, "pointerdown", { x: 60, y: 60 });
+      pointer(editor.canvas, "pointermove", { x: 80, y: 80 });
+
+      expect(editor.annotations.deleteSelected()).toBe(true);
+      pointer(editor.canvas, "pointerup", { x: 80, y: 80 });
+
+      expect(editor.annotations.annotations()).toEqual([]);
+      expect(editor.annotations.tool()).toBe("select");
+      editor.annotations.undo();
+      expect(editor.annotations.annotations()).toEqual([rectangle]);
+    });
+
+    it("adds typed text where the canvas was clicked", () => {
       const editor = imageEditor({ tool: "text" });
       click(editor.canvas, { x: 50, y: 40 });
       const input = editor.parent.querySelector("textarea")!;
-      const nextFocus = document.createElement("button");
 
       input.value = "Looks off";
-      input.dispatchEvent(Object.assign(new Event("blur"), { relatedTarget: nextFocus }));
+      input.dispatchEvent(new Event("blur"));
 
       expect(shapes(editor)).toEqual([expect.objectContaining({ kind: "text", x: 100, y: 80, text: "Looks off", fontSize: 18 })]);
       expect(editor.parent.querySelector("textarea")).toBeNull();
-      expect(editor.toolChanges.at(-1)).toEqual(["select", { reason: "text-commit", trigger: "blur", nextFocus }]);
+      expect(editor.toolChanges).toEqual(["select"]);
     });
 
     it("edits text on double click and removes it when the text is emptied", () => {
@@ -117,7 +191,7 @@ describe("annotation canvas", () => {
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
 
       expect(editor.annotations.annotations()).toEqual([]);
-      expect(editor.toolChanges.at(-1)).toEqual(["select", { reason: "text-cancel" }]);
+      expect(editor.toolChanges).toEqual(["select"]);
     });
   });
 
@@ -160,13 +234,40 @@ describe("annotation canvas", () => {
       expect(overlay.annotations.annotations()).toEqual([{ ...rectangle, x: 120 }]);
     });
 
+    it("moves from where the drag started even if the annotations changed meanwhile", () => {
+      const overlay = pageOverlay({ tool: "rectangle", annotations: [rectangle] });
+      drag(overlay.canvas, { x: 300, y: 100 }, { x: 360, y: 140 });
+      overlay.annotations.setTool("select");
+      pointer(overlay.canvas, "pointerdown", { x: 110, y: 110 });
+      pointer(overlay.canvas, "pointermove", { x: 130, y: 110 });
+
+      overlay.annotations.undo();
+      pointer(overlay.canvas, "pointerup", { x: 130, y: 110 });
+
+      expect(shapes(overlay)).toEqual([
+        { kind: "rectangle", x: 120, y: 100, width: 80, height: 40 },
+        { kind: "rectangle", x: 300, y: 100, width: 60, height: 40 },
+      ]);
+    });
+
+    it("only opens text for editing with the select tool", () => {
+      const overlay = pageOverlay({ tool: "draw", annotations: [note] });
+
+      overlay.canvas.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: 320, clientY: 310 }));
+      expect(overlay.parent.querySelector("textarea")).toBeNull();
+
+      overlay.annotations.setTool("select");
+      overlay.canvas.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: 320, clientY: 310 }));
+      expect(overlay.parent.querySelector("textarea")!.value).toBe("Before");
+    });
+
     it("drops the selection when another tool is picked", () => {
       const overlay = pageOverlay({ tool: "select", annotations: [rectangle] });
       click(overlay.canvas, { x: 110, y: 110 });
 
       overlay.annotations.setTool("draw");
 
-      expect(overlay.toolChanges).toEqual([["draw", { reason: "tool" }]]);
+      expect(overlay.toolChanges).toEqual(["draw"]);
       expect(overlay.annotations.deleteSelected()).toBe(false);
       expect(overlay.annotations.annotations()).toEqual([rectangle]);
     });
@@ -266,13 +367,13 @@ function mount(
   canvas.height = 150;
   parent.append(canvas);
   document.body.replaceChildren(parent);
-  const toolChanges: Array<[AnnotationTool, AnnotationToolChange]> = [];
+  const toolChanges: AnnotationTool[] = [];
   const annotations = createAnnotationCanvas({
     ...options,
     ...policy,
     canvas,
     view: view(canvas, parent),
-    onToolChange: (tool, change) => toolChanges.push([tool, change]),
+    onToolChange: (tool) => void toolChanges.push(tool),
   });
   return { canvas, parent, annotations, toolChanges };
 }

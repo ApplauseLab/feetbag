@@ -23,14 +23,10 @@ type TextAnnotation = Extract<ScreenshotAnnotation, { kind: "text" }>;
 /** `navigate` leaves pointer input to whatever is underneath the canvas. */
 export type AnnotationTool = "navigate" | "select" | "draw" | "circle" | "rectangle" | "arrow" | "text";
 
-export type AnnotationToolChange =
-  | { readonly reason: "tool" | "gesture" | "text-cancel" }
-  | { readonly reason: "text-commit"; readonly trigger: "blur" | "shortcut"; readonly nextFocus: EventTarget | null };
-
 /** The annotations being edited together with the history that undo walks back through. */
 export interface AnnotationDocument {
-  readonly annotations: ScreenshotAnnotation[];
-  readonly undoStack: ScreenshotAnnotation[][];
+  readonly annotations: readonly ScreenshotAnnotation[];
+  readonly undoStack: ReadonlyArray<readonly ScreenshotAnnotation[]>;
 }
 
 /** How annotation space relates to the canvas the annotations are edited on. */
@@ -64,16 +60,16 @@ export interface AnnotationCanvasOptions {
   readonly canvas: HTMLCanvasElement;
   readonly view: AnnotationCanvasView;
   readonly tool: AnnotationTool;
-  readonly annotations?: ScreenshotAnnotation[];
+  readonly annotations?: readonly ScreenshotAnnotation[];
   /** Whether existing annotations can be picked up with any tool or only with the select tool. */
   readonly manipulation: "any-tool" | "select-tool";
   /** Whether a finished gesture selects its result and returns to the select tool, or keeps the tool for the next one. */
   readonly afterGesture: "select-result" | "keep-tool";
-  readonly onToolChange: (tool: AnnotationTool, change: AnnotationToolChange) => void;
+  readonly onToolChange: (tool: AnnotationTool) => void;
 }
 
 export interface AnnotationCanvas {
-  readonly annotations: () => ScreenshotAnnotation[];
+  readonly annotations: () => readonly ScreenshotAnnotation[];
   readonly tool: () => AnnotationTool;
   readonly setTool: (tool: AnnotationTool) => void;
   readonly undo: () => void;
@@ -96,12 +92,12 @@ interface Sample {
 type Drag =
   | { readonly action: "draw"; readonly pointerId: number; readonly last: Sample; readonly points: Point[] }
   | { readonly action: "box"; readonly pointerId: number; readonly kind: "circle" | "rectangle" | "arrow"; readonly start: Point; readonly last: Sample }
-  | { readonly action: "move" | "resize"; readonly pointerId: number; readonly id: string; readonly handle?: ResizeHandle; readonly start: Sample; readonly last: Sample; readonly annotations: ScreenshotAnnotation[] };
+  | { readonly action: "move" | "resize"; readonly pointerId: number; readonly id: string; readonly handle?: ResizeHandle; readonly start: Sample; readonly last: Sample; readonly annotations: readonly ScreenshotAnnotation[] };
 
 export function createAnnotationCanvas(options: AnnotationCanvasOptions): AnnotationCanvas {
   const { canvas, view } = options;
-  let annotations = options.annotations ?? [];
-  let undoStack: ScreenshotAnnotation[][] = [];
+  let annotations: readonly ScreenshotAnnotation[] = options.annotations ?? [];
+  let undoStack: ReadonlyArray<readonly ScreenshotAnnotation[]> = [];
   let tool = options.tool;
   let selectedId: string | null = null;
   let drag: Drag | null = null;
@@ -210,7 +206,7 @@ export function createAnnotationCanvas(options: AnnotationCanvasOptions): Annota
   }
 
   function finishGesture() {
-    if (options.afterGesture === "select-result") changeTool("select", { reason: "gesture" });
+    if (options.afterGesture === "select-result") changeTool("select");
     render();
   }
 
@@ -228,9 +224,9 @@ export function createAnnotationCanvas(options: AnnotationCanvasOptions): Annota
     return true;
   }
 
-  function changeTool(next: AnnotationTool, change: AnnotationToolChange) {
+  function changeTool(next: AnnotationTool) {
     tool = next;
-    options.onToolChange(tool, change);
+    options.onToolChange(tool);
   }
 
   function pushUndo() {
@@ -252,9 +248,9 @@ export function createAnnotationCanvas(options: AnnotationCanvasOptions): Annota
       position: position && (() => position(point)),
       fontSize: existing?.fontSize ?? TEXT_BASE_FONT_SIZE,
       value: existing?.text ?? "",
-      onCommit: (value, trigger, nextFocus) => {
+      onCommit: (value) => {
         activeTextEditor = null;
-        if (returnsToSelect) changeTool("select", { reason: "text-commit", trigger, nextFocus });
+        if (returnsToSelect) changeTool("select");
         if (existing) {
           const empty = !value.trim();
           if (!empty && value === existing.text) return render();
@@ -274,7 +270,7 @@ export function createAnnotationCanvas(options: AnnotationCanvasOptions): Annota
       },
       onCancel: () => {
         activeTextEditor = null;
-        if (returnsToSelect) changeTool("select", { reason: "text-cancel" });
+        if (returnsToSelect) changeTool("select");
         render();
       },
     });
@@ -291,7 +287,7 @@ export function createAnnotationCanvas(options: AnnotationCanvasOptions): Annota
     const draw = (annotation: ScreenshotAnnotation) => renderAnnotation(ctx, offsetAnnotation(annotation, offsetX, offsetY), scaleX, scaleY);
     const manipulation = drag?.action === "move" || drag?.action === "resize" ? drag : null;
     const original = manipulation?.annotations.find((annotation) => annotation.id === manipulation.id);
-    const preview = manipulation && original ? transform(manipulation, original, manipulation.last) : null;
+    const preview = manipulation && original && manipulation.last !== manipulation.start ? transform(manipulation, original, manipulation.last) : null;
     for (const annotation of annotations) {
       if (annotation.id !== activeTextEditor?.annotationId) draw(annotation.id === preview?.id ? preview : annotation);
     }
@@ -312,7 +308,7 @@ export function createAnnotationCanvas(options: AnnotationCanvasOptions): Annota
     setTool: (next) => {
       releaseDrag();
       if (options.manipulation === "select-tool" && tool === "select" && next !== "select") selectedId = null;
-      changeTool(next, { reason: "tool" });
+      changeTool(next);
       render();
     },
     undo: () => {
@@ -325,7 +321,7 @@ export function createAnnotationCanvas(options: AnnotationCanvasOptions): Annota
     },
     deleteSelected: () => {
       if (!selectedId) return false;
-      releaseDrag();
+      if (releaseDrag() && options.afterGesture === "select-result") changeTool("select");
       pushUndo();
       annotations = annotations.filter((annotation) => annotation.id !== selectedId);
       selectedId = null;
