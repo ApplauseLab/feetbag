@@ -1,0 +1,76 @@
+import { describe, expect, it } from "bun:test";
+import { crc32 } from "node:zlib";
+import { createZip } from "../src/export/zip";
+
+describe("createZip", () => {
+  it("writes stored entries that the central directory locates and checksums", async () => {
+    const files = [
+      { path: "feedback.json", text: JSON.stringify({ title: "Feedback" }) },
+      { path: "screenshots/снимок-1.png", text: "not really a png" },
+      { path: "recordings/empty.webm", text: "" },
+    ];
+
+    const zip = await createZip(files.map((file) => ({ path: file.path, blob: new Blob([file.text]) })));
+    const entries = await readCentralDirectory(zip);
+
+    expect(zip.type).toBe("application/zip");
+    expect(entries.map((entry) => entry.path)).toEqual(files.map((file) => file.path));
+    for (const [index, entry] of entries.entries()) {
+      const expected = new TextEncoder().encode(files[index]!.text);
+      expect(entry.method).toBe(0);
+      expect(entry.localMethod).toBe(0);
+      expect(entry.compressedSize).toBe(entry.size);
+      expect(entry.localSizes).toEqual([entry.size, entry.size]);
+      expect(entry.localPath).toBe(entry.path);
+      expect(new TextDecoder().decode(entry.data)).toBe(files[index]!.text);
+      expect(entry.size).toBe(expected.byteLength);
+      expect(entry.crc).toBe(crc32(expected));
+      expect(entry.localCrc).toBe(entry.crc);
+    }
+  });
+
+  it("writes a valid archive with no entries", async () => {
+    const zip = await createZip([]);
+
+    expect(zip.size).toBe(22);
+    expect(await readCentralDirectory(zip)).toEqual([]);
+  });
+});
+
+async function readCentralDirectory(zip: Blob) {
+  const data = new Uint8Array(await zip.arrayBuffer());
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const decoder = new TextDecoder();
+  const end = data.byteLength - 22;
+  expect(view.getUint32(end, true)).toBe(0x06054b50);
+  const count = view.getUint16(end + 10, true);
+  expect(view.getUint16(end + 8, true)).toBe(count);
+  const centralSize = view.getUint32(end + 12, true);
+  let offset = view.getUint32(end + 16, true);
+  expect(offset + centralSize).toBe(end);
+
+  const entries = [];
+  for (let index = 0; index < count; index += 1) {
+    expect(view.getUint32(offset, true)).toBe(0x02014b50);
+    const nameLength = view.getUint16(offset + 28, true);
+    const size = view.getUint32(offset + 24, true);
+    const local = view.getUint32(offset + 42, true);
+    expect(view.getUint32(local, true)).toBe(0x04034b50);
+    const localNameLength = view.getUint16(local + 26, true);
+    const dataStart = local + 30 + localNameLength + view.getUint16(local + 28, true);
+    entries.push({
+      path: decoder.decode(data.subarray(offset + 46, offset + 46 + nameLength)),
+      localPath: decoder.decode(data.subarray(local + 30, local + 30 + localNameLength)),
+      method: view.getUint16(offset + 10, true),
+      localMethod: view.getUint16(local + 8, true),
+      compressedSize: view.getUint32(offset + 20, true),
+      localSizes: [view.getUint32(local + 18, true), view.getUint32(local + 22, true)],
+      crc: view.getUint32(offset + 16, true),
+      localCrc: view.getUint32(local + 14, true),
+      size,
+      data: data.slice(dataStart, dataStart + size),
+    });
+    offset += 46 + nameLength + view.getUint16(offset + 30, true) + view.getUint16(offset + 32, true);
+  }
+  return entries;
+}
