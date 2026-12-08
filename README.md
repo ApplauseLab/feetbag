@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/brand/green-gradient/icon-256.png" width="128" height="128" alt="Feetbag">
+</p>
+
 # Feetbag
 
 Local-only feedback capture for staging apps. It does not call an API or require auth.
@@ -85,6 +89,22 @@ import { mountFeedbackWidget } from "@applauselab/feetbag/runtime";
 const feedbackWidget = mountFeedbackWidget({ projectKey: "guardiola", environment: "staging" });
 ```
 
+## Theme
+
+The widget ships three brand themes. Each pairs a logo set in `assets/brand/` with the widget colours:
+
+| Theme | Logo assets | Look |
+| --- | --- | --- |
+| `green-gradient` (default) | `assets/brand/green-gradient/` | Dark-to-green gradient tile, green gradient buttons |
+| `green` | `assets/brand/green/` | ApplauseLab/Yap colours: `#00ff4e` on `#1a1a1a` |
+| `blue` | `assets/brand/` | Navy tile, blue gradient buttons |
+
+```ts
+mountFeedbackWidget({ projectKey: "guardiola", environment: "staging", theme: "blue" });
+```
+
+Change the default for every host app with `DEFAULT_THEME` in `src/widget/theme.ts`. To add a theme, add its tokens to `THEMES` there and its icon to `src/widget/logo.ts`. The demo accepts `?theme=<name>`.
+
 ## CSP
 
 Apps using live updates must allow the hosted runtime origin:
@@ -138,7 +158,7 @@ export function FeedbackWidget() {
 }
 ```
 
-The reviewer collects element comments, screenshots, and screen recordings, then clicks `Export feedback`. The widget downloads one local `.zip` containing `feedback.json` plus captured screenshots and recordings.
+The reviewer collects element comments, screenshots, and screen recordings, then clicks `Export`. The widget downloads one local `.zip` containing `feedback.json` plus captured screenshots and recordings.
 
 Committed feedback is saved locally in IndexedDB and restored after route changes, widget remounts, refreshes, and browser restarts. Drafts are scoped by origin, project, environment, and review session. When a page carrying `feedbackSession` navigates to another page without that query parameter, Feetbag continues the active session draft. Export does not remove the draft; use the in-widget `Clear feedback` confirmation to delete it. Unfinished text fields and captures that are still in progress are not persisted. If browser storage is unavailable, Feetbag remains usable in memory and warns the reviewer to export before leaving.
 

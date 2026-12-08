@@ -8,6 +8,7 @@ export type {
   FeedbackScreenshotCapture,
   FeedbackSelectedElement,
   FeedbackType,
+  FeedbackWidgetThemeName,
   MountedFeedbackWidget,
   ScreenshotAnnotation,
 } from "./index";

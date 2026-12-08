@@ -14,6 +14,27 @@ describe("mountFeedbackWidget", () => {
     widget.unmount();
   });
 
+  it("defaults to the green gradient brand theme", () => {
+    const widget = mountFeedbackWidget({ projectKey: "brand-theme-default" });
+
+    const css = Array.from(document.querySelectorAll("style")).map((style) => style.textContent ?? "").join("");
+    expect(css).toContain("--afw-accent:#00a83a");
+    const gradient = document.querySelector(".afw-trigger .afw-logo #afw-green-gradient-bg");
+    expect(gradient?.namespaceURI).toBe("http://www.w3.org/2000/svg");
+    expect(gradient?.children.length).toBe(4);
+    widget.unmount();
+  });
+
+  it("switches logo and colour tokens with the theme option", () => {
+    const widget = mountFeedbackWidget({ projectKey: "brand-theme-blue", theme: "blue" });
+
+    const css = Array.from(document.querySelectorAll("style")).map((style) => style.textContent ?? "").join("");
+    expect(css).toContain("--afw-accent:#2f55f5");
+    expect(css).not.toContain("--afw-accent:#00a83a");
+    expect(document.querySelector(".afw-trigger .afw-logo #afw-blue-bg")).not.toBeNull();
+    widget.unmount();
+  });
+
   it("keeps selected-element fields compact despite host label spacing", () => {
     const hostStyle = document.createElement("style");
     hostStyle.textContent = "label { margin-block: 40px; }";
@@ -94,6 +115,22 @@ describe("mountFeedbackWidget", () => {
       expect(local).toEqual(["mousemove", "touchmove", "touchcancel"]);
     } finally {
       for (const type of eventTypes) document.removeEventListener(type, onHostEvent);
+      widget.unmount();
+    }
+  });
+
+  it("shows the logo trigger under the configured label without parsing markup", () => {
+    const widget = mountFeedbackWidget({ projectKey: "guardiola", environment: "staging", triggerLabel: "Send feedback", theme: "green" });
+    try {
+      const trigger = document.querySelector<HTMLButtonElement>(".afw-trigger")!;
+      const logo = trigger.querySelector("svg.afw-logo")!;
+
+      expect(trigger.getAttribute("aria-label")).toBe("Send feedback");
+      expect(trigger.textContent).toBe("Send feedback");
+      expect(logo.getAttribute("aria-hidden")).toBe("true");
+      expect([...logo.children].map((shape) => shape.tagName.toLowerCase())).toEqual(["rect", "path"]);
+      expect(logo.querySelectorAll("path[d]").length).toBe(1);
+    } finally {
       widget.unmount();
     }
   });
