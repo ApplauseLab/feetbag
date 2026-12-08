@@ -35,7 +35,6 @@ test("captures an annotated entire-tab screenshot and exports the image", async 
 });
 
 test("captures a screenshot of a page that is not repainting", async ({ page }, testInfo) => {
-  test.fail(true, "Known bug: Chromium tab capture emits no fresh frames for a static page, so waitForFreshVideoFrames times out.");
   await openDemo(page, "/orders", uniqueSession(testInfo));
   await openPanel(page);
 
