@@ -740,7 +740,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   }
 
   function startRecording() {
-    if (recordingSession) return;
+    if (recordingSession && recordingSession.phase() !== "ended") return;
     if (!recordingSupported()) {
       recordingError = "Screen recording is not supported by this browser.";
       render();

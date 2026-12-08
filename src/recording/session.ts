@@ -41,7 +41,7 @@ export interface RecordingSession {
 }
 
 export interface RecordingSessionEvents {
-  /** The phase or error changed. */
+  /** The phase or error changed. Never fires before `startRecordingSession` has returned. */
   readonly onChange: (session: RecordingSession) => void;
   /** The session ended with a recording. */
   readonly onRecorded: (session: RecordingSession, recording: Recording) => void;
@@ -162,7 +162,9 @@ export function startRecordingSession(events: RecordingSessionEvents): Recording
     };
     cancelStartup = cleanupStartup;
     try {
-      displayStream = await navigator.mediaDevices.getDisplayMedia(RECORDING_CAPTURE_OPTIONS);
+      // Requested within the click so the user activation still counts. A synchronous failure becomes a
+      // rejection, so no event can fire before the caller holds the session.
+      displayStream = await requestDisplayCapture();
       const displayVideoTrack = liveDisplayVideoTrack(displayStream);
       let rejectDisplayEnded!: (reason: Error) => void;
       const displayEndedSignal = new Promise<never>((_, reject) => { rejectDisplayEnded = reject; });
@@ -231,6 +233,7 @@ export function startRecordingSession(events: RecordingSessionEvents): Recording
         if (startedSession.finalized) return;
         startedSession.failed = true;
         errorMessage = "The browser recorder failed. Try sharing the screen again.";
+        if (startedSession.stopRequested) emit();
         requestRecordingStop(startedSession);
       };
       recorder.onstop = () => finalizeActiveCapture(startedSession);
@@ -345,12 +348,18 @@ export function startRecordingSession(events: RecordingSessionEvents): Recording
     if (active === session) active = null;
     recording = false;
     stopRecordingTimer();
-    session.stopOutput();
-    session.overlay?.remove();
-    stopStreams(session.outputStream, session.mixedStream, session.generatedStream, session.microphoneStream, session.displayStream);
-    session.audioNodes.forEach((node) => safelyDisconnect(node));
-    if (session.audioContext) void session.audioContext.close().catch(() => undefined);
-    if (session.video) session.video.srcObject = null;
+    try {
+      session.stopOutput();
+      session.overlay?.remove();
+      stopStreams(session.outputStream, session.mixedStream, session.generatedStream, session.microphoneStream, session.displayStream);
+      session.audioNodes.forEach((node) => safelyDisconnect(node));
+      if (session.audioContext) void session.audioContext.close().catch(() => undefined);
+      if (session.video) session.video.srcObject = null;
+    } catch (error) {
+      // The session is over either way; say so before the failure propagates.
+      emit();
+      throw error;
+    }
   }
 
   function startRecordingTimer(session: ActiveCapture) {
@@ -367,5 +376,13 @@ export function startRecordingSession(events: RecordingSessionEvents): Recording
     if (timer === null) return;
     window.clearInterval(timer);
     timer = null;
+  }
+}
+
+function requestDisplayCapture(): Promise<MediaStream> {
+  try {
+    return navigator.mediaDevices.getDisplayMedia(RECORDING_CAPTURE_OPTIONS);
+  } catch (error) {
+    return Promise.reject(error);
   }
 }
