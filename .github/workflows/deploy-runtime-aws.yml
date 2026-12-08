@@ -15,6 +15,10 @@ permissions:
   contents: read
   id-token: write
 
+concurrency:
+  group: feetbag-channel-${{ github.event.inputs.channel || 'staging' }}
+  cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -22,18 +26,25 @@ jobs:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: '1.4.0'
+      - run: bun install --frozen-lockfile
+      - run: bun run test
+      - run: bun run typecheck
+      - run: bun run test:e2e:install
+      # The e2e web server builds dist once. Publish those exact tested bytes.
+      - run: bun run test:e2e
+        env:
+          CI: 'true'
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION || 'eu-central-1' }}
-      - run: bun install --frozen-lockfile
-      - run: bun run test
-      - run: bun run typecheck
       - name: Deploy runtime
         env:
           CHANNEL: ${{ github.event.inputs.channel || 'staging' }}
           VERSION: ${{ github.sha }}
+          RUNTIME_FILE: dist/runtime/index.js
+          REQUIRE_MAIN_HEAD: ${{ github.event_name == 'push' }}
           AWS_REGION: ${{ vars.AWS_REGION || 'eu-central-1' }}
           FEETBAG_RUNTIME_BUCKET: ${{ vars.FEETBAG_RUNTIME_BUCKET }}
           FEETBAG_RUNTIME_BASE_URL: ${{ vars.FEETBAG_RUNTIME_BASE_URL }}

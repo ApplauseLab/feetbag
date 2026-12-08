@@ -38,7 +38,7 @@ The loader also supports `runtimeLoadMode: "fetch"` with `manifestRequestInit` a
 
 ## Deployment
 
-The AWS deploy script builds the runtime, creates a private S3 bucket if needed, uploads `dist/runtime/index.js` to `releases/<git-sha>/index.js`, and writes `channels/<channel>.json`.
+The AWS deploy script builds the runtime (or accepts an already tested `RUNTIME_FILE`), creates a private S3 bucket if needed, conditionally creates `releases/<git-sha>/index.js`, and writes `channels/<channel>.json`. S3 conditional creation prevents replacement even under concurrent publication. An identical retry is allowed; different bytes for the same SHA fail before channel promotion. `VERSION` must match the checked-out commit. Local builds require committed runtime sources.
 
 ```sh
 AWS_PROFILE=xheal-staging ./scripts/deploy-runtime-aws.sh
@@ -48,6 +48,8 @@ Environment variables:
 
 - `CHANNEL`, default `staging`.
 - `VERSION`, default current git SHA.
+- `RUNTIME_FILE`, optional prebuilt runtime. The caller must test this exact artifact; the script does not rebuild it.
+- `REQUIRE_MAIN_HEAD=true`, skips channel promotion if the source commit is no longer `origin/main`. Automatic Actions deployments enable this; explicit manual rollback does not.
 - `AWS_REGION`, default `eu-central-1`.
 - `FEETBAG_RUNTIME_BUCKET`, default `applauselab-feetbag-runtime-<account>-<region>`.
 - `FEETBAG_RUNTIME_BASE_URL`, default `s3://<bucket>`.
@@ -63,7 +65,13 @@ AWS_PROFILE=xheal-staging PRESIGN_RUNTIME_URL=true ./scripts/deploy-runtime-aws.
 
 The script prints a signed manifest URL. Host apps can pass that URL as `manifestUrl`. This is private and browser-usable, but it expires. For stable no-redeploy usage, put a small host-app backend or CloudFront signer in front of the manifest so the URL can be refreshed without shipping a new host bundle.
 
-The GitHub Actions workflow `Deploy Feetbag Runtime To AWS` uses the same script and expects `AWS_DEPLOY_ROLE_ARN` to be configured as a repository secret.
+The GitHub Actions workflow `Deploy Feetbag Runtime To AWS` uses the same script and expects `AWS_DEPLOY_ROLE_ARN` to be configured as a repository secret. It runs unit/integration tests, typecheck, and Chromium e2e before obtaining AWS credentials. The e2e server builds the runtime; publication uses those exact bytes. CI and deployment pin Bun 1.4.0 for repeatable builds.
+
+Deployments serialize per channel without cancelling an active publisher. Because Actions does not guarantee queue order, automatic runs check the current main SHA immediately before channel promotion. A stale run may create its immutable release, but cannot move the channel backwards.
+
+For deliberate rollback, manually dispatch this workflow on the desired commit/ref with the target channel. This still runs verification and uses the channel mutex, but deliberately bypasses the main-head guard. A release whose existing bytes differ from the rebuild is rejected; restoring an older artifact must never overwrite that release key.
+
+Publication and proxy behavior are tested without AWS access by `python3 -B -m unittest discover -s tests/deployment -v` (also included in `bun run test`). Proxy errors and manifests use `no-store`; only successful JavaScript responses use immutable caching. Proxy source changes require a separate Lambda code deployment, not just runtime publication.
 
 ## Durable Proxy
 
