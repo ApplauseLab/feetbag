@@ -57,7 +57,7 @@ def content_type_for(key):
 def response(status, body, content_type, is_base64=False):
     headers = {
         "content-type": content_type,
-        "cache-control": "no-store" if content_type.startswith("application/json") else "public, max-age=31536000, immutable",
+        "cache-control": "public, max-age=31536000, immutable" if status == 200 and content_type.startswith("text/javascript") else "no-store",
     }
     return {
         "statusCode": status,
