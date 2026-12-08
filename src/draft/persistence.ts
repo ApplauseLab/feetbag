@@ -11,16 +11,22 @@ export function createDraftPersistence(options: {
   let hydrating = true;
   let changedDuringHydration = false;
   let disposed = false;
+  let editVersion = 0;
   let error: string | null = null;
   let store: FeedbackDraftStore<FeedbackDraft> | null = null;
   const ready = hydrate();
 
   function save() {
     if (disposed) return;
+    editVersion += 1;
     if (hydrating) {
       changedDuringHydration = true;
       return;
     }
+    writeSnapshot();
+  }
+
+  function writeSnapshot() {
     if (!store) return;
     void store.save(options.snapshot()).catch((cause) => {
       if (disposed || error) return;
@@ -47,7 +53,7 @@ export function createDraftPersistence(options: {
     } finally {
       if (!disposed) {
         hydrating = false;
-        if (changedDuringHydration) save();
+        if (changedDuringHydration) writeSnapshot();
         options.onChange();
       }
     }
@@ -57,12 +63,18 @@ export function createDraftPersistence(options: {
     ready,
     save,
     error: () => error,
-    async clear(): Promise<boolean> {
+    /** Reset the live draft in the same turn as the version check, before another edit can arrive. */
+    async clear(onCleared: () => void = () => undefined): Promise<boolean> {
+      const version = editVersion;
       await ready;
-      if (!store || disposed) return false;
+      if (!store || disposed || version !== editVersion) return false;
       try {
         await store.clear();
-        return !disposed;
+        // A later save is queued after this clear. Keep the live draft too, rather than
+        // asking the caller to discard edits that storage is about to restore.
+        if (disposed || version !== editVersion) return false;
+        onCleared();
+        return true;
       } catch (cause) {
         if (disposed) return false;
         error = cause instanceof FeedbackDraftConflictError

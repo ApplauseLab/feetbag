@@ -901,26 +901,27 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     if (unmounted) return;
     clearingFeedback = true;
     try {
-      if (!await persistence.clear()) return;
+      await persistence.clear(() => {
+        finalizePendingUndo();
+        recordingStates.forEach(revokeRecording);
+        releaseAllRecordingMedia();
+        screenshotStates.forEach(revokeScreenshot);
+        elementComments = [];
+        recordingStates = [];
+        screenshotStates = [];
+        activeRecordingId = null;
+        activeScreenshotId = null;
+        expandedItem = null;
+        footerMenuOpen = false;
+        selectedElement = null;
+        selectedElementPage = null;
+        lastExportSnapshot = null;
+        clearConfirmation = false;
+        render();
+      });
     } finally {
       clearingFeedback = false;
     }
-    finalizePendingUndo();
-    recordingStates.forEach(revokeRecording);
-    releaseAllRecordingMedia();
-    screenshotStates.forEach(revokeScreenshot);
-    elementComments = [];
-    recordingStates = [];
-    screenshotStates = [];
-    activeRecordingId = null;
-    activeScreenshotId = null;
-    expandedItem = null;
-    footerMenuOpen = false;
-    selectedElement = null;
-    selectedElementPage = null;
-    lastExportSnapshot = null;
-    clearConfirmation = false;
-    render();
   }
 
   render();
