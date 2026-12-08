@@ -174,6 +174,8 @@ describe("recording session", () => {
 
     expect(run.session.phase()).toBe("ended");
     expect(run.phases.at(-1)).toBe("ended");
+    expect(run.errors.at(-1)).toBe("The recording could not be stopped cleanly. No recording was added.");
+    expect(run.recordings).toEqual([]);
   });
 
   it("shows the elapsed time on the controls while recording and stops counting afterwards", async () => {
@@ -291,14 +293,18 @@ function start(options: Parameters<typeof installRecordingHarness>[0] = {}) {
   const installed = installRecordingHarness(options);
   audioContextsBefore = TestAudioContext.instances.length;
   const phases: string[] = [];
+  const errors: Array<string | null> = [];
   const recordings: Recording[] = [];
   const started = startRecordingSession({
-    onChange: (changed) => phases.push(changed.phase()),
+    onChange: (changed) => {
+      phases.push(changed.phase());
+      errors.push(changed.error());
+    },
     onRecorded: (_session, recording) => recordings.push(recording),
   });
   harness = installed;
   session = started;
-  return { harness: installed, session: started, phases, recordings };
+  return { harness: installed, session: started, phases, errors, recordings };
 }
 
 function controls() {

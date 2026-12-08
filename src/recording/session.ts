@@ -357,6 +357,7 @@ export function startRecordingSession(events: RecordingSessionEvents): Recording
       if (session.video) session.video.srcObject = null;
     } catch (error) {
       // The session is over either way; say so before the failure propagates.
+      errorMessage ??= "The recording could not be stopped cleanly. No recording was added.";
       emit();
       throw error;
     }
