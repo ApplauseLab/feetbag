@@ -10,38 +10,73 @@ Feetbag supports two integration modes:
 The loader defaults to:
 
 ```text
-https://yes6jdo7psprcjve4b4vhpwmgi0hgquo.lambda-url.eu-central-1.on.aws/channels/staging.json
+https://d468mdgbtgv4w.cloudfront.net/channels/staging.json
 ```
 
-For private AWS hosting, most host apps should pass a signed or app-proxied `manifestUrl`. The manifest points at an immutable runtime bundle:
+Use `channel: "prod"` for production; the default remains `staging`. For your own hosting, pass a custom `manifestUrl`. Each manifest points at an immutable runtime bundle:
 
 ```json
 {
   "channel": "staging",
   "version": "<git-sha>",
-  "runtimeUrl": "https://yes6jdo7psprcjve4b4vhpwmgi0hgquo.lambda-url.eu-central-1.on.aws/releases/<git-sha>/index.js"
+  "runtimeUrl": "https://d468mdgbtgv4w.cloudfront.net/releases/<git-sha>/index.js"
 }
 ```
 
 Updating `channels/staging.json` rolls every live-loader host app forward on the next page load. Repointing it to an older release rolls the widget back without redeploying host apps.
 
-## Privacy Model
+## Delivery and Privacy Model
 
-The runtime bucket is private. Browser access should happen through one of:
+Browsers fetch public runtime code through **CloudFront → private S3 REST origin**.
+Origin Access Control signs origin requests. S3 public access remains blocked;
+the bucket policy grants only this distribution access to channel manifests and
+runtime release bundles. No Lambda executes on the new delivery path.
 
-- The deployed Lambda Function URL proxy, which reads the private S3 bucket.
-- CloudFront signed URLs in `manifestUrl` and `runtimeUrl` if a custom domain is added later.
-- A host app backend endpoint that returns a signed manifest.
-- A CloudFront or API Gateway layer that checks auth and returns the manifest/runtime.
+CloudFront owns CORS (`Access-Control-Allow-Origin: *`, no credentials). The
+default behavior disables caching, so channel promotions and rollbacks are
+visible on the next load. `/releases/*` uses up to one year of caching, Brotli/
+gzip compression, and the objects' immutable cache headers. Error caching is
+configured to zero (S3 origins still impose CloudFront's one-second minimum).
+
+The private bucket does **not** make the delivered code private. Feedback data,
+screenshots, and recordings stay in browser storage and local ZIP exports; this
+infrastructure serves code only. Private distribution would require a separate
+signed-URL/cookie or authenticated host-backend design.
 
 The loader also supports `runtimeLoadMode: "fetch"` with `manifestRequestInit` and `runtimeRequestInit` for authenticated fetches. In that mode it imports the fetched runtime through a local blob URL, which allows headers that native dynamic `import()` cannot send.
 
 ## Deployment
 
+### Infrastructure (one-time, then update as needed)
+
+`aws/runtime-cdn.yaml` provisions a dedicated distribution, OAC, cache/CORS
+policies, and the bucket read policy. It accepts an **existing bucket in the
+stack region**. It owns the entire bucket policy: review/merge any existing
+policy before adopting this template for another bucket. It does not create or
+replace the bucket, enable public access, or enable S3 website hosting.
+
+```sh
+aws --profile xheal-staging --region eu-central-1 cloudformation deploy \
+  --stack-name feetbag-runtime-cdn \
+  --template-file aws/runtime-cdn.yaml \
+  --parameter-overrides RuntimeBucket=applauselab-feetbag-runtime-569380617479-eu-central-1
+
+aws --profile xheal-staging --region eu-central-1 cloudformation describe-stacks \
+  --stack-name feetbag-runtime-cdn --query 'Stacks[0].Outputs'
+```
+
+Use the `RuntimeBaseUrl` output as `FEETBAG_RUNTIME_BASE_URL`. Set the repository
+variable `PRESIGN_RUNTIME_URL=false`. No invalidation is required with disabled
+channel caching; leave `CLOUDFRONT_DISTRIBUTION_ID` unset unless changing cache
+policies. The distribution uses its AWS HTTPS hostname initially. A later custom
+hostname needs an ACM certificate in `us-east-1`, a distribution alias, and DNS.
+
+### Runtime and channels
+
 The AWS deploy script builds the runtime (or accepts an already tested `RUNTIME_FILE`), creates a private S3 bucket if needed, conditionally creates `releases/<git-sha>/index.js`, and writes `channels/<channel>.json`. S3 conditional creation prevents replacement even under concurrent publication. An identical retry is allowed; different bytes for the same SHA fail before channel promotion. `VERSION` must match the checked-out commit. Local builds require committed runtime sources.
 
 ```sh
-AWS_PROFILE=xheal-staging ./scripts/deploy-runtime-aws.sh
+AWS_PROFILE=xheal-staging FEETBAG_RUNTIME_BASE_URL=https://YOUR-DISTRIBUTION.cloudfront.net ./scripts/deploy-runtime-aws.sh
 ```
 
 Environment variables:
@@ -52,7 +87,7 @@ Environment variables:
 - `REQUIRE_MAIN_HEAD=true`, skips channel promotion if the source commit is no longer `origin/main`. Automatic Actions deployments enable this; explicit manual rollback does not.
 - `AWS_REGION`, default `eu-central-1`.
 - `FEETBAG_RUNTIME_BUCKET`, default `applauselab-feetbag-runtime-<account>-<region>`.
-- `FEETBAG_RUNTIME_BASE_URL`, default `s3://<bucket>`.
+- `FEETBAG_RUNTIME_BASE_URL`, required HTTPS origin unless presigning. Invalid/missing origins fail before publishing.
 - `PRESIGN_RUNTIME_URL=true` writes a presigned runtime URL into the channel manifest.
 - `PRESIGN_EXPIRES_IN`, default `43200` seconds.
 - `CLOUDFRONT_DISTRIBUTION_ID`, optional manifest invalidation target.
@@ -67,15 +102,30 @@ The script prints a signed manifest URL. Host apps can pass that URL as `manifes
 
 The GitHub Actions workflow `Deploy Feetbag Runtime To AWS` uses the same script and expects `AWS_DEPLOY_ROLE_ARN` to be configured as a repository secret. It runs unit/integration tests, typecheck, and Chromium e2e before obtaining AWS credentials. The e2e server builds the runtime; publication uses those exact bytes. CI and deployment pin Bun 1.4.0 for repeatable builds.
 
+Pushes to main publish `staging`. Promote production explicitly with
+`gh workflow run deploy-runtime-aws.yml --ref main -f channel=prod`. Both
+channels share immutable release objects; production promotion reruns checks
+and verifies identical bytes before reusing the release.
+
+After both channels are promoted, verify the expected merge SHA:
+
+```sh
+python3 scripts/verify-runtime-host.py https://d468mdgbtgv4w.cloudfront.net <git-sha>
+```
+
+This checks both manifests, runtime hashes, CORS/preflight, HEAD requests, cache
+headers, and missing-release responses. Also exercise the live loader in a real
+browser in both `import` and `fetch` modes before retiring an old endpoint.
+
 Deployments serialize per channel without cancelling an active publisher. Because Actions does not guarantee queue order, automatic runs check the current main SHA immediately before channel promotion. A stale run may create its immutable release, but cannot move the channel backwards.
 
 For deliberate rollback, manually dispatch this workflow on the desired commit/ref with the target channel. This still runs verification and uses the channel mutex, but deliberately bypasses the main-head guard. A release whose existing bytes differ from the rebuild is rejected; restoring an older artifact must never overwrite that release key.
 
 Publication and proxy behavior are tested without AWS access by `python3 -B -m unittest discover -s tests/deployment -v` (also included in `bun run test`). Proxy errors and manifests use `no-store`; only successful JavaScript responses use immutable caching. Proxy source changes require a separate Lambda code deployment, not just runtime publication.
 
-## Durable Proxy
+## Legacy Lambda Compatibility
 
-The deployed proxy URL is:
+Already installed loaders may still use the legacy proxy URL:
 
 ```text
 https://yes6jdo7psprcjve4b4vhpwmgi0hgquo.lambda-url.eu-central-1.on.aws/
@@ -84,9 +134,20 @@ https://yes6jdo7psprcjve4b4vhpwmgi0hgquo.lambda-url.eu-central-1.on.aws/
 It serves:
 
 - `/channels/staging.json`
+- `/channels/prod.json`
 - `/releases/<version>/index.js`
 
-The S3 bucket stays private. The proxy can optionally be redeployed with `FEETBAG_ACCESS_TOKEN` and `FEETBAG_ALLOWED_ORIGINS` to gate access.
+Both old and new endpoints read the same channel objects. The manifests now
+point at CloudFront releases. Consumers using the old endpoint must allow the
+CloudFront origin in CSP, or temporarily pin an old Lambda runtime URL until
+they can update CSP. New loader source defaults to CloudFront; installed
+packages need an upgrade or explicit CloudFront `manifestUrl` to stop fetching
+manifests through Lambda. Keep the compatibility proxy until consumers migrate.
+
+For rollback, repoint the channel to a verified older release. To roll back the
+delivery migration itself, restore `FEETBAG_RUNTIME_BASE_URL` to the Lambda URL
+and rerun channel promotion; retain the distribution while new loaders use it.
+Do not delete release objects or overwrite immutable keys.
 
 ## CSP
 

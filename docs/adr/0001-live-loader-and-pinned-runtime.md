@@ -67,6 +67,13 @@ page load. Existing release objects are not replaced.
 
 ### AWS Access
 
+Delivery update (2026-12-08): CloudFront with Origin Access Control and the S3
+REST origin now replaces the Lambda proxy for new integrations. CloudFront's
+response headers policy owns CORS; channel manifests are uncached and releases
+are immutable. See [hosted runtime operations](../HOSTED-RUNTIME.md). The Lambda
+URL remains a compatibility endpoint for already installed loaders. The
+following describes the original delivery decision.
+
 Runtime objects remain in private S3. A Lambda Function URL proxy serves only
 channel manifests and release bundles. Lambda Function URL configuration owns
 CORS. The Python response implementation owns content type, cache control,

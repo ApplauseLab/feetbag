@@ -13,9 +13,14 @@ ACCOUNT_ID="$(aws "${AWS_PROFILE_ARG[@]}" sts get-caller-identity --query Accoun
 BUCKET="${FEETBAG_RUNTIME_BUCKET:-applauselab-feetbag-runtime-${ACCOUNT_ID}-${AWS_REGION}}"
 RUNTIME_KEY="releases/${VERSION}/index.js"
 MANIFEST_KEY="channels/${CHANNEL}.json"
-PUBLIC_BASE_URL="${FEETBAG_RUNTIME_BASE_URL:-s3://${BUCKET}}"
+PUBLIC_BASE_URL="${FEETBAG_RUNTIME_BASE_URL:-}"
 PRESIGN_RUNTIME_URL="${PRESIGN_RUNTIME_URL:-false}"
 PRESIGN_EXPIRES_IN="${PRESIGN_EXPIRES_IN:-43200}"
+
+if [[ "$PRESIGN_RUNTIME_URL" != "true" && "$PUBLIC_BASE_URL" != https://* ]]; then
+  echo "Set FEETBAG_RUNTIME_BASE_URL to the HTTPS CloudFront origin, or enable PRESIGN_RUNTIME_URL." >&2
+  exit 1
+fi
 
 if [[ "$VERSION" != "$(git rev-parse HEAD)" ]]; then
   echo "VERSION must match the checked-out source commit." >&2

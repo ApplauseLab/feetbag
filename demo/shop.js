@@ -115,5 +115,5 @@ window.feetbagWidget = mountFeedbackWidget({
   projectKey: "feetbag-live-demo",
   environment: "local-demo",
   ...(params.get("theme") ? { theme: params.get("theme") } : {}),
-  ...(useLocalRuntime ? {} : { manifestUrl: "https://yes6jdo7psprcjve4b4vhpwmgi0hgquo.lambda-url.eu-central-1.on.aws/channels/staging.json" }),
+  ...(useLocalRuntime ? {} : { manifestUrl: "https://d468mdgbtgv4w.cloudfront.net/channels/staging.json" }),
 });

@@ -101,6 +101,14 @@ class PublicationTests(unittest.TestCase):
         self.assertNotEqual(self.publish().returncode, 0)
         self.assertFalse((self.root / 'release.js').exists())
 
+    def test_missing_public_origin_cannot_publish_an_unusable_manifest(self):
+        self.env['FEETBAG_RUNTIME_BASE_URL'] = ''
+        result = self.publish()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('HTTPS CloudFront origin', result.stderr)
+        self.assertFalse((self.root / 'manifest.json').exists())
+        self.assertFalse((self.root / 'release.js').exists())
+
 
 class ProxyTests(unittest.TestCase):
     def setUp(self):
