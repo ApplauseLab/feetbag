@@ -158,7 +158,7 @@ export function FeedbackWidget() {
 }
 ```
 
-The reviewer collects element comments, screenshots, and screen recordings, then clicks `Export feedback`. The widget downloads one local `.zip` containing `feedback.json` plus captured screenshots and recordings.
+The reviewer collects element comments, screenshots, and screen recordings, then clicks `Export`. The widget downloads one local `.zip` containing `feedback.json` plus captured screenshots and recordings.
 
 Committed feedback is saved locally in IndexedDB and restored after route changes, widget remounts, refreshes, and browser restarts. Drafts are scoped by origin, project, environment, and review session. When a page carrying `feedbackSession` navigates to another page without that query parameter, Feetbag continues the active session draft. Export does not remove the draft; use the in-widget `Clear feedback` confirmation to delete it. Unfinished text fields and captures that are still in progress are not persisted. If browser storage is unavailable, Feetbag remains usable in memory and warns the reviewer to export before leaving.
 

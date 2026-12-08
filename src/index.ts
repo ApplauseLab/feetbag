@@ -575,7 +575,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
       })] : []),
     ];
     const footerActions = node("div", { className: "afw-footer-actions" }, [
-      button(itemCount > 0 ? `Export ${itemCount} item${itemCount === 1 ? "" : "s"}` : "Export feedback", "afw-button afw-export", undefined, "submit"),
+      button(itemCount > 0 ? `Export ${itemCount} item${itemCount === 1 ? "" : "s"}` : "Export", "afw-button afw-export", undefined, "submit"),
     ]);
     if (menuItems.length > 0) {
       const more = iconButton("More options", moreIcon(), () => {
