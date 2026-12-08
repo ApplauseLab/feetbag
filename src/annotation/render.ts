@@ -1,5 +1,4 @@
 import type { ScreenshotAnnotation } from "../types";
-import type { ScreenshotState } from "../draft/items";
 import { canvasToBlob, imageFromBlob } from "../capture/image";
 import { annotationBounds, TEXT_BASE_FONT_SIZE } from "./geometry";
 
@@ -17,25 +16,14 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, width: n
   ctx.closePath();
 }
 
-function renderScreenshotAnnotations(canvas: HTMLCanvasElement, state: ScreenshotState, selectedId: string | null) {
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  const scaleX = canvas.width / state.width;
-  const scaleY = canvas.height / state.height;
-  for (const annotation of state.annotations) renderAnnotation(ctx, annotation, scaleX, scaleY);
-  const selected = state.annotations.find((annotation) => annotation.id === selectedId);
-  if (selected) renderSelection(ctx, selected, scaleX, scaleY);
-}
-
-export async function composeScreenshotBlob(state: ScreenshotState, annotations: ScreenshotAnnotation[]) {
-  const image = await imageFromBlob(state.originalBlob);
+export async function composeScreenshotBlob(original: { readonly blob: Blob; readonly width: number; readonly height: number }, annotations: ScreenshotAnnotation[]) {
+  const image = await imageFromBlob(original.blob);
   const canvas = document.createElement("canvas");
-  canvas.width = state.width;
-  canvas.height = state.height;
+  canvas.width = original.width;
+  canvas.height = original.height;
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Could not create screenshot composition canvas");
-  ctx.drawImage(image, 0, 0, state.width, state.height);
+  ctx.drawImage(image, 0, 0, original.width, original.height);
   for (const annotation of annotations) renderAnnotation(ctx, annotation, 1, 1);
   return canvasToBlob(canvas);
 }
@@ -143,10 +131,10 @@ export function renderSelection(ctx: CanvasRenderingContext2D, annotation: Scree
   ctx.restore();
 }
 
-export function eventPointToImagePoint(canvas: HTMLCanvasElement, state: ScreenshotState, event: MouseEvent | PointerEvent) {
+export function eventPointToImagePoint(canvas: HTMLCanvasElement, imageSize: { readonly width: number; readonly height: number }, event: MouseEvent | PointerEvent) {
   const rect = canvas.getBoundingClientRect();
   return {
-    x: (event.clientX - rect.left) * state.width / rect.width,
-    y: (event.clientY - rect.top) * state.height / rect.height,
+    x: (event.clientX - rect.left) * imageSize.width / rect.width,
+    y: (event.clientY - rect.top) * imageSize.height / rect.height,
   };
 }

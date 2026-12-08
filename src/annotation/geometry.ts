@@ -36,7 +36,7 @@ export function boxAnnotation(kind: "circle" | "rectangle" | "arrow", start: { x
   return { id, kind, x, y, width, height };
 }
 
-export function findAnnotationAtPoint(annotations: ScreenshotAnnotation[], point: { x: number; y: number }, displayScaleX = 1, displayScaleY = 1) {
+export function findAnnotationAtPoint(annotations: readonly ScreenshotAnnotation[], point: { x: number; y: number }, displayScaleX = 1, displayScaleY = 1) {
   return [...annotations].reverse().find((annotation) => annotationContainsPoint(annotation, point, displayScaleX, displayScaleY));
 }
 
@@ -169,14 +169,6 @@ export function annotationBounds(annotation: ScreenshotAnnotation) {
   const x = Math.min(...xs);
   const y = Math.min(...ys);
   return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
-}
-
-function annotationLabel(annotation: ScreenshotAnnotation, index: number) {
-  if (annotation.kind === "text") return `Text ${index + 1}: ${annotation.text}`;
-  if (annotation.kind === "circle") return `Circle ${index + 1}`;
-  if (annotation.kind === "rectangle") return `Rectangle ${index + 1}`;
-  if (annotation.kind === "arrow") return `Arrow ${index + 1}`;
-  return `Drawing ${index + 1}`;
 }
 
 export function textAnnotationGeometry(value: string, fontSize = TEXT_BASE_FONT_SIZE) {

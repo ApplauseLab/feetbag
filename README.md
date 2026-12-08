@@ -204,7 +204,7 @@ Browsers do not allow silent screenshots or recordings from arbitrary pages. Vis
 - `src/types.ts` - the public config and payload types.
 - `src/widget/` - the mounted panel (`mount.ts`, which still owns the recording session lifecycle), its styles, themes, logo, DOM helpers, and icons.
 - `src/capture/` - screen capture, area selection, the element picker, and stream and image helpers.
-- `src/annotation/` - annotation geometry and rendering, the inline text editor, the screenshot editor, and the recording overlay.
+- `src/annotation/` - the annotation canvas (`canvas.ts`: tools, gestures, selection, undo, and text editing) with its geometry, rendering, and inline text editor; the screenshot editor and the recording overlay are the two views built on it.
 - `src/recording/` - recording audio mixing and format selection.
 - `src/draft/` and `src/draft-store.ts` - feedback items and their IndexedDB persistence.
 - `src/export/` - the ZIP writer.

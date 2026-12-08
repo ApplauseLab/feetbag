@@ -955,22 +955,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
       const dataUrl = await blobToDataUrl(capture.blob);
       const annotations = await annotateCaptureOnPage(capture, [], teardownController.signal);
       if (!annotations) return;
-      const annotatedBlob = annotations.length > 0 ? await composeScreenshotBlob({
-        id: "pending-screenshot",
-        blob: capture.blob,
-        url: "",
-        originalBlob: capture.blob,
-        originalUrl: "",
-        dataUrl,
-        width: capture.width,
-        height: capture.height,
-        contentType: capture.contentType || capture.blob.type || "image/png",
-        captureMode,
-        selectionRect,
-         annotations: [],
-         notes: [],
-         page: capturedPage,
-       }, annotations) : capture.blob;
+      const annotatedBlob = annotations.length > 0 ? await composeScreenshotBlob(capture, annotations) : capture.blob;
       const nextState: ScreenshotState = {
         id: `screenshot-${Date.now()}-${Math.random().toString(36).slice(2)}`,
         blob: annotatedBlob,
@@ -1234,7 +1219,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   async function updateScreenshotAnnotations(id: string, annotations: ScreenshotAnnotation[]) {
     const state = screenshotStates.find((item) => item.id === id);
     if (!state) return;
-    const blob = await composeScreenshotBlob(state, annotations);
+    const blob = await composeScreenshotBlob({ blob: state.originalBlob, width: state.width, height: state.height }, annotations);
     URL.revokeObjectURL(state.url);
     screenshotStates = screenshotStates.map((item) => item.id === id ? { ...item, blob, url: URL.createObjectURL(blob), contentType: blob.type || "image/png", annotations } : item);
     commitFeedback();
