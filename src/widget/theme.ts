@@ -90,7 +90,7 @@ export const THEMES: Record<FeedbackWidgetThemeName, ThemeTokens> = {
 };
 
 export function resolveTheme(name: string | null | undefined): FeedbackWidgetThemeName {
-  return name && name in THEMES ? (name as FeedbackWidgetThemeName) : DEFAULT_THEME;
+  return name && Object.hasOwn(THEMES, name) ? (name as FeedbackWidgetThemeName) : DEFAULT_THEME;
 }
 
 /** Custom properties for every widget element, including overlays appended outside .afw-root. */
@@ -99,5 +99,10 @@ export function themeCss(name: FeedbackWidgetThemeName) {
   const vars = Object.entries(t)
     .map(([key, value]) => `--afw-${key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}:${value}`)
     .join(";");
-  return `[class*="afw-"]{${vars}}`;
+  return `[data-afw-theme="${name}"]{${vars}}`;
+}
+
+/** Each independently mounted surface owns its tokens; descendants inherit them. */
+export function applyTheme(element: HTMLElement, name: FeedbackWidgetThemeName = DEFAULT_THEME) {
+  element.dataset.afwTheme = name;
 }

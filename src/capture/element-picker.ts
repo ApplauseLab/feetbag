@@ -1,12 +1,15 @@
 import type { FeedbackSelectedElement } from "../types";
+import { applyTheme, type FeedbackWidgetThemeName } from "../widget/theme";
 
 interface ElementPickerOptions {
+  readonly theme?: FeedbackWidgetThemeName;
   readonly ignore: (target: EventTarget | null) => boolean;
   readonly onPick: (metadata: FeedbackSelectedElement) => void;
 }
 
 export function startElementPicker(options: ElementPickerOptions): () => void {
   const hoverBox = document.createElement("div");
+  applyTheme(hoverBox, options.theme);
   hoverBox.className = "afw-hover-box";
   document.documentElement.appendChild(hoverBox);
 

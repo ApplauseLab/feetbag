@@ -1,4 +1,5 @@
 import { observePageNavigation } from "../page-navigation";
+import { applyTheme, type FeedbackWidgetThemeName } from "../widget/theme";
 import type { FeedbackPageContext } from "../types";
 import { pageContext, samePage } from "../page-context";
 import { clamp, formatDuration, iconButton, iconTextButton, isEditableEventTarget, node, shieldWidgetEvents } from "../widget/dom";
@@ -26,7 +27,7 @@ export interface RecordingAnnotationOverlay {
   readonly updateElapsed: (durationMs: number) => void;
 }
 
-export function createRecordingAnnotationOverlay(options: { onStop: () => void; microphoneAvailable: boolean; displayAudioAvailable: boolean; onMicrophoneEnabled: (enabled: boolean) => void }): RecordingAnnotationOverlay {
+export function createRecordingAnnotationOverlay(options: { theme?: FeedbackWidgetThemeName; onStop: () => void; microphoneAvailable: boolean; displayAudioAvailable: boolean; onMicrophoneEnabled: (enabled: boolean) => void }): RecordingAnnotationOverlay {
   const width = Math.max(1, window.innerWidth);
   const height = Math.max(1, window.innerHeight);
   const overlay = node("div", { className: "afw-recording-annotation" }) as HTMLDivElement;
@@ -103,6 +104,7 @@ export function createRecordingAnnotationOverlay(options: { onStop: () => void; 
   canvas.height = height;
   overlay.append(canvas, toolbar);
   shieldWidgetEvents(overlay);
+  applyTheme(overlay, options.theme);
   document.body.append(overlay);
   window.addEventListener("resize", onResize);
   window.addEventListener("scroll", onScroll, { passive: true });

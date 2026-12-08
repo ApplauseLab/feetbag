@@ -3,11 +3,13 @@ import { button, iconButton, iconTextButton, node } from "../widget/dom";
 import { arrowIcon, checkIcon, circleIcon, cursorIcon, pencilIcon, rectangleIcon, textIcon, undoIcon } from "../widget/icons";
 import { createAnnotationCanvas, type AnnotationTool } from "./canvas";
 import { eventPointToImagePoint } from "./render";
+import { applyTheme, type FeedbackWidgetThemeName } from "../widget/theme";
 
-export function annotateCaptureOnPage(capture: FeedbackScreenshotCapture, initialAnnotations: readonly ScreenshotAnnotation[] = [], signal?: AbortSignal): Promise<ScreenshotAnnotation[] | null> {
+export function annotateCaptureOnPage(capture: FeedbackScreenshotCapture, initialAnnotations: readonly ScreenshotAnnotation[] = [], signal?: AbortSignal, theme?: FeedbackWidgetThemeName): Promise<ScreenshotAnnotation[] | null> {
   return new Promise((resolve) => {
     if (signal?.aborted) return resolve(null);
     const overlay = node("div", { className: "afw-page-annotation" }) as HTMLDivElement;
+    applyTheme(overlay, theme);
     const stage = node("div", { className: "afw-page-annotation-stage" }) as HTMLDivElement;
     const image = document.createElement("img");
     const canvas = document.createElement("canvas");
