@@ -13,7 +13,7 @@ const empty: FeedbackExportItems = { screenshots: [], recordings: [], elementCom
 function screenshot(id: string, annotated = false): ScreenshotState {
   return {
     id, blob: new Blob([`composed-${id}`], { type: "image/png" }), originalBlob: new Blob([`original-${id}`]),
-    url: "blob:preview", originalUrl: "blob:original", dataUrl: "", width: 800, height: 600,
+    url: "blob:preview", width: 800, height: 600,
     contentType: "image/png", captureMode: "full", page, notes: ["Initial note"],
     annotations: annotated ? [{ id: "annotation", kind: "rectangle", x: 5, y: 10, width: 20, height: 30 }] : [],
   };

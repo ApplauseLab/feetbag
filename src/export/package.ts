@@ -8,9 +8,9 @@ export interface FeedbackExportSnapshot {
 }
 
 export interface FeedbackExportItems {
-  readonly elementComments: FeedbackElementComment[];
-  readonly screenshots: ScreenshotState[];
-  readonly recordings: RecordingState[];
+  readonly elementComments: readonly FeedbackElementComment[];
+  readonly screenshots: readonly ScreenshotState[];
+  readonly recordings: readonly RecordingState[];
   readonly activeScreenshotId: string | null;
   readonly selectedElement: FeedbackSelectedElement | null;
 }
@@ -54,7 +54,7 @@ export function createFeedbackExport(items: FeedbackExportItems, context: Feedba
     type: "bug", priority: "medium",
     title: feedbackTitle(items), description: feedbackDescription(items),
     expectedBehavior: undefined, contact: undefined,
-    selectedElement: items.selectedElement, elementComments,
+    selectedElement: items.selectedElement, elementComments: [...elementComments],
     recording: recordingPayloads[0] ?? null, recordings: recordingPayloads,
     screenshot: screenshotPayloads[activeIndex >= 0 ? activeIndex : 0] ?? null,
     screenshots: screenshotPayloads,

@@ -22,8 +22,6 @@ export interface ScreenshotState {
   readonly blob: Blob;
   readonly url: string;
   readonly originalBlob: Blob;
-  readonly originalUrl: string;
-  readonly dataUrl: string;
   readonly width: number;
   readonly height: number;
   readonly contentType: string;
@@ -34,9 +32,9 @@ export interface ScreenshotState {
   readonly page: FeedbackPageContext;
 }
 
-interface PersistedRecordingState extends Omit<RecordingState, "url"> {}
+export interface PersistedRecordingState extends Omit<RecordingState, "url"> {}
 
-interface PersistedScreenshotState extends Omit<ScreenshotState, "url" | "originalUrl" | "dataUrl"> {}
+export interface PersistedScreenshotState extends Omit<ScreenshotState, "url"> {}
 
 export interface FeedbackDraft {
   readonly elementComments: FeedbackElementComment[];
@@ -85,13 +83,4 @@ function compactText(value: string | undefined) {
 
 export function sameElement(a: FeedbackSelectedElement, b: FeedbackSelectedElement) {
   return a.selector === b.selector && a.humanLabel === b.humanLabel;
-}
-
-export function revokeScreenshot(state: ScreenshotState) {
-  URL.revokeObjectURL(state.url);
-  URL.revokeObjectURL(state.originalUrl);
-}
-
-export function revokeRecording(state: RecordingState) {
-  URL.revokeObjectURL(state.url);
 }

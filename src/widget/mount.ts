@@ -1,6 +1,6 @@
 import { feetbagLogo } from "./logo";
 import { resolveTheme, themeCss } from "./theme";
-import { createDraftPersistence } from "../draft/persistence";
+import { createOwnedFeedbackDraft, type DraftRemoval } from "../draft/model";
 import type {
   FeedbackElementComment,
   FeedbackPageContext,
@@ -12,15 +12,10 @@ import type {
 } from "../types";
 import { browserMetadata, inferEnvironment, pageContext, samePage } from "../page-context";
 import {
-  addCommentForElement,
-  appendCommentAtIndex,
   elementDisplayName,
-  removeElementComment,
-  revokeRecording,
-  revokeScreenshot,
   sameElement,
-  updateElementComment,
-  type FeedbackDraft,
+  type PersistedRecordingState,
+  type PersistedScreenshotState,
   type RecordingState,
   type ScreenshotState,
 } from "../draft/items";
@@ -58,7 +53,6 @@ import {
 import { captureScreenStill, releaseSharedScreenCapture } from "../capture/screen-capture";
 import { cropScreenshotCapture, selectScreenshotArea } from "../capture/area-selection";
 import { startElementPicker } from "../capture/element-picker";
-import { blobToDataUrl } from "../capture/image";
 import { composeScreenshotBlob } from "../annotation/render";
 import { annotateCaptureOnPage } from "../annotation/screenshot-editor";
 import { recordingSupported, startRecordingSession, type RecordingSession } from "../recording/session";
@@ -68,15 +62,6 @@ import { createFeedbackExport, type FeedbackExportSnapshot } from "../export/pac
 type ExpandedItem =
   | { readonly kind: "screenshot" | "recording"; readonly id: string }
   | { readonly kind: "element"; readonly index: number };
-
-interface PendingUndo {
-  readonly message: string;
-  readonly restore: () => void;
-  readonly finalize: () => void;
-  readonly timer: number;
-}
-
-const undoWindowMs = 6000;
 
 function expandedItemKey(item: ExpandedItem) {
   return item.kind === "element" ? `element:${item.index}` : `${item.kind}:${item.id}`;
@@ -101,13 +86,8 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   let selectedElementPage: FeedbackPageContext | null = null;
   let selectedElementText = "";
   let additionalCommentText = "";
-  let elementComments: FeedbackElementComment[] = [];
   let recordingError: string | null = null;
   let screenshotError: string | null = null;
-  let recordingStates: RecordingState[] = [];
-  let screenshotStates: ScreenshotState[] = [];
-  let activeRecordingId: string | null = null;
-  let activeScreenshotId: string | null = null;
   let recordingSession: RecordingSession | null = null;
   let unmounted = false;
   let stopPicker: (() => void) | null = null;
@@ -115,7 +95,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   let addingCommentIndex: number | null = null;
   let editingComment: { readonly elementIndex: number; readonly commentIndex: number; text: string } | null = null;
   let expandedItem: ExpandedItem | null = null;
-  let pendingUndo: PendingUndo | null = null;
+  let undoExpandedItem: ExpandedItem | null = null;
   let footerMenuOpen = false;
   let itemSummaryIds = 0;
   let clearingFeedback = false;
@@ -139,26 +119,22 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   showFullTextWhenTruncated(root);
   document.body.appendChild(root);
 
-  const persistence = createDraftPersistence({
+  const draft = createOwnedFeedbackDraft({
     identity: { origin: window.location.origin, projectKey: resolved.projectKey, environment: resolved.environment, reviewSessionId: resolved.reviewSessionId },
-    snapshot: draftSnapshot,
-    onChange: render,
-    onHydrate: (draft, reviewSessionId) => {
+    onChange: (reason) => {
+      if (reason === "undo-expired") root.querySelector(".afw-undo")?.remove();
+      else render();
+    },
+    onSession: (reviewSessionId) => {
       resolved.reviewSessionId = reviewSessionId;
-      if (!draft) return;
-      elementComments = draft.elementComments;
-      recordingStates = draft.recordings.map((state) => ({ ...state, url: URL.createObjectURL(state.blob) }));
-      screenshotStates = draft.screenshots.map((state) => ({
-        ...state, url: URL.createObjectURL(state.blob), originalUrl: URL.createObjectURL(state.originalBlob), dataUrl: "",
-      }));
-      activeRecordingId = draft.activeRecordingId;
-      activeScreenshotId = draft.activeScreenshotId;
-      expandedItem = null;
     },
   });
 
   function render() {
     if (unmounted) return;
+    for (const id of new Set([...recordingPlayers.keys(), ...recordingThumbnails.keys()])) {
+      if (!draft.view().recordings.some((item) => item.id === id)) releaseRecordingMedia(id);
+    }
     const focused = document.activeElement;
     const editorFocus = focused instanceof HTMLTextAreaElement && root.contains(focused)
       ? { id: focused.id, start: focused.selectionStart, end: focused.selectionEnd, direction: focused.selectionDirection, scrollTop: focused.scrollTop }
@@ -222,14 +198,13 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     if (showScreenshotChoices) formElement.append(screenshotChoiceBox());
     if (screenshotError) formElement.append(node("div", { className: "afw-box afw-recording-error", text: screenshotError }));
     if (recordingError) formElement.append(node("div", { className: "afw-box afw-recording-error", text: recordingError }));
-    if (persistence.error()) formElement.append(node("div", { className: "afw-box afw-recording-error", text: persistence.error()! }));
+    if (draft.error()) formElement.append(node("div", { className: "afw-box afw-recording-error", text: draft.error()! }));
     formElement.append(feedbackItems(), panelFooter());
     formElement.addEventListener("submit", (event) => {
       event.preventDefault();
       footerMenuOpen = false;
       lastExportSnapshot = createFeedbackExport({
-        elementComments, screenshots: screenshotStates, recordings: recordingStates,
-        activeScreenshotId, selectedElement,
+        ...draft.view(), selectedElement,
       }, {
         projectKey: resolved.projectKey, environment: resolved.environment,
         reviewSessionId: resolved.reviewSessionId, release: resolved.release,
@@ -243,14 +218,15 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   }
 
   function panelFooter() {
-    const itemCount = screenshotStates.length + recordingStates.length + elementComments.length;
+    const { screenshots, recordings, elementComments } = draft.view();
+    const itemCount = screenshots.length + recordings.length + elementComments.length;
     const menuItems = [
       ...(lastExportSnapshot ? [button("Export last ZIP again", "afw-menu-item", () => {
         footerMenuOpen = false;
         void exportFeedbackZip(lastExportSnapshot!);
         render();
       })] : []),
-      ...(hasCommittedFeedback() ? [button("Clear feedback", "afw-menu-item danger", () => {
+      ...(draft.hasItems() ? [button("Clear feedback", "afw-menu-item danger", () => {
         footerMenuOpen = false;
         clearConfirmation = true;
         render();
@@ -270,7 +246,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
       if (footerMenuOpen) footerActions.append(node("div", { className: "afw-menu" }, menuItems));
     }
     return node("div", { className: "afw-footer" }, [
-      ...(pendingUndo ? [undoBar(pendingUndo.message)] : []),
+      ...(draft.undoMessage() ? [undoBar(draft.undoMessage()!)] : []),
       ...(clearConfirmation ? [clearFeedbackConfirmation()] : []),
       footerActions,
     ]);
@@ -285,7 +261,8 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   }
 
   function clearFeedbackConfirmation() {
-    const itemCount = screenshotStates.length + recordingStates.length + elementComments.length;
+    const { screenshots, recordings, elementComments } = draft.view();
+    const itemCount = screenshots.length + recordings.length + elementComments.length;
     const confirmation = node("div", { className: "afw-confirm" }, [
       node("strong", { className: "afw-confirm-title", text: "Clear all feedback?" }),
       node("div", { className: "afw-confirm-text", text: `${itemCount} item${itemCount === 1 ? "" : "s"} will be permanently removed. This can't be undone.` }),
@@ -347,15 +324,14 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
         button("Add comment", "afw-button secondary", () => {
           const value = comment.control.value.trim();
           if (!value) return;
-          elementComments = addCommentForElement(elementComments, element, selectedElementPage ?? pageContext(), value);
-          const index = elementComments.findIndex((item) => samePage(item.page, selectedElementPage ?? pageContext()) && sameElement(item.element, element));
+          const index = draft.addComment(element, selectedElementPage ?? pageContext(), value);
           expandedItem = index >= 0 ? { kind: "element", index } : null;
           addingCommentIndex = null;
           editingComment = null;
           selectedElement = null;
           selectedElementPage = null;
           selectedElementText = "";
-          commitFeedback();
+          render();
         }),
         button("Cancel", "afw-button ghost", () => {
           selectedElement = null;
@@ -368,6 +344,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   }
 
   function feedbackItems() {
+    const { screenshots: screenshotStates, recordings: recordingStates, elementComments } = draft.view();
     const sections = [
       screenshotStates.length > 0 ? itemSection("Screenshots", screenshotStates.map((state, index) => screenshotItem(state, index))) : null,
       recordingStates.length > 0 ? itemSection("Recordings", recordingStates.map((state, index) => recordingItem(state, index))) : null,
@@ -431,8 +408,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
 
   function toggleItem(target: ExpandedItem) {
     expandedItem = isExpanded(target) ? null : target;
-    if (expandedItem?.kind === "screenshot") activeScreenshotId = expandedItem.id;
-    if (expandedItem?.kind === "recording") activeRecordingId = expandedItem.id;
+    if (expandedItem?.kind === "screenshot" || expandedItem?.kind === "recording") draft.select(expandedItem.kind, expandedItem.id);
     render();
   }
 
@@ -470,12 +446,10 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
             [
               itemIconButton("Edit screenshot", editIcon(), () => void editScreenshot(state)),
               itemIconButton("Download screenshot", downloadIcon(), () => downloadScreenshot(state)),
-              itemIconButton("Remove screenshot", trashIcon(), () => removeWithUndo("Screenshot removed", () => {
-                screenshotStates = screenshotStates.filter((item) => item.id !== state.id);
+              itemIconButton("Remove screenshot", trashIcon(), () => removeWithUndo({ kind: "screenshot", id: state.id }, () => {
                 if (screenshotNoteEditor?.screenshotId === state.id) screenshotNoteEditor = null;
-                activeScreenshotId = screenshotStates[0]?.id ?? null;
                 expandedItem = null;
-              }, () => revokeScreenshot(state))),
+              })),
             ],
           ),
         ];
@@ -503,13 +477,8 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
         recordingPlayer(state),
         itemActions([], [
           itemIconButton("Download recording", downloadIcon(), () => downloadRecording(state)),
-          itemIconButton("Remove recording", trashIcon(), () => removeWithUndo("Recording removed", () => {
-            recordingStates = recordingStates.filter((item) => item.id !== state.id);
-            activeRecordingId = recordingStates[0]?.id ?? null;
+          itemIconButton("Remove recording", trashIcon(), () => removeWithUndo({ kind: "recording", id: state.id }, () => {
             expandedItem = null;
-          }, () => {
-            releaseRecordingMedia(state.id);
-            revokeRecording(state);
           })),
         ]),
       ],
@@ -539,8 +508,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
             editingComment = null;
             render();
           })],
-          [itemIconButton("Remove element", trashIcon(), () => removeWithUndo("Element removed", () => {
-            elementComments = elementComments.filter((_, itemIndex) => itemIndex !== index);
+          [itemIconButton("Remove element", trashIcon(), () => removeWithUndo({ kind: "element", index }, () => {
             expandedItem = null;
             addingCommentIndex = null;
             editingComment = null;
@@ -551,57 +519,32 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   }
 
   function removeElementCommentWithUndo(elementIndex: number, commentIndex: number) {
-    removeWithUndo("Comment removed", () => {
-      const before = elementComments.length;
-      elementComments = removeElementComment(elementComments, elementIndex, commentIndex);
-      if (elementComments.length !== before) expandedItem = null;
+    const before = draft.view().elementComments.length;
+    removeWithUndo({ kind: "element", index: elementIndex, commentIndex }, () => {
+      if (draft.view().elementComments.length !== before) expandedItem = null;
       editingComment = null;
     });
   }
 
   function removeScreenshotNoteWithUndo(state: ScreenshotState, noteIndex: number) {
-    removeWithUndo("Note removed", () => {
+    removeWithUndo({ kind: "screenshot", id: state.id, noteIndex }, () => {
       screenshotNoteEditor = null;
-      screenshotStates = screenshotStates.map((item) => item.id === state.id ? { ...item, notes: item.notes.filter((_, index) => index !== noteIndex) } : item);
     });
   }
 
-  function removeWithUndo(message: string, remove: () => void, finalize: () => void = () => undefined) {
-    finalizePendingUndo();
-    const before = { elementComments, screenshotStates, recordingStates, expandedItem, activeScreenshotId, activeRecordingId };
-    remove();
-    pendingUndo = {
-      message,
-      finalize,
-      restore: () => {
-        ({ elementComments, screenshotStates, recordingStates, expandedItem, activeScreenshotId, activeRecordingId } = before);
-        addingCommentIndex = null;
-        editingComment = null;
-        screenshotNoteEditor = null;
-      },
-      timer: window.setTimeout(() => {
-        finalizePendingUndo();
-        root.querySelector(".afw-undo")?.remove();
-      }, undoWindowMs),
-    };
-    persistDraft();
+  function removeWithUndo(target: DraftRemoval, resetEditors: () => void) {
+    undoExpandedItem = expandedItem;
+    if (!draft.remove(target)) return;
+    resetEditors();
     render();
   }
 
-  function finalizePendingUndo() {
-    if (!pendingUndo) return;
-    window.clearTimeout(pendingUndo.timer);
-    const { finalize } = pendingUndo;
-    pendingUndo = null;
-    finalize();
-  }
-
   function undoRemoval() {
-    if (!pendingUndo || clearingFeedback) return;
-    window.clearTimeout(pendingUndo.timer);
-    pendingUndo.restore();
-    pendingUndo = null;
-    persistDraft();
+    if (clearingFeedback || !draft.undo()) return;
+    expandedItem = undoExpandedItem;
+    addingCommentIndex = null;
+    editingComment = null;
+    screenshotNoteEditor = null;
     render();
   }
 
@@ -613,9 +556,9 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
         button("Add comment", "afw-button secondary", () => {
           const value = editor.control.value.trim();
           if (!value) return;
-          elementComments = appendCommentAtIndex(elementComments, elementIndex, value);
+          draft.saveComment(elementIndex, null, value);
           addingCommentIndex = null;
-          commitFeedback();
+          render();
         }),
         button("Cancel", "afw-button ghost", () => {
           addingCommentIndex = null;
@@ -626,7 +569,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   }
 
   function commentEditor(elementIndex: number, commentIndex: number, comment: string) {
-    const canRemoveComment = (elementComments[elementIndex]?.comments.length ?? 0) > 1;
+    const canRemoveComment = (draft.view().elementComments[elementIndex]?.comments.length ?? 0) > 1;
     const isEditing = editingComment?.elementIndex === elementIndex && editingComment.commentIndex === commentIndex;
     if (!isEditing) {
       return node("div", { className: "afw-comment-row" }, [
@@ -641,17 +584,17 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
         ]),
       ]);
     }
-    const draft = editingComment!;
-    const editor = editorField(`feedback-comment-${elementIndex}-${commentIndex}`, `Comment ${commentIndex + 1}`, "", draft.text, (value) => { draft.text = value; });
+    const editorDraft = editingComment!;
+    const editor = editorField(`feedback-comment-${elementIndex}-${commentIndex}`, `Comment ${commentIndex + 1}`, "", editorDraft.text, (value) => { editorDraft.text = value; });
     const body = node("div", { className: "afw-comment-item" }, [
       editor.field,
       node("div", { className: "afw-actions" }, [
         button("Save", "afw-button secondary", () => {
           const value = editor.control.value.trim();
           if (!value) return;
-          elementComments = updateElementComment(elementComments, elementIndex, commentIndex, value);
+          draft.saveComment(elementIndex, commentIndex, value);
           editingComment = null;
-          commitFeedback();
+          render();
         }),
         button("Cancel", "afw-button ghost", () => {
           editingComment = null;
@@ -679,17 +622,16 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   }
 
   function screenshotNoteForm(state: ScreenshotState, noteIndex: number | null = null) {
-    const draft = screenshotNoteEditor!;
-    const editor = editorField(`feedback-screenshot-note-${state.id}-${noteIndex ?? "new"}`, noteIndex === null ? "New screenshot note" : `Screenshot note ${noteIndex + 1}`, "Add context for this screenshot", draft.text, (value) => { draft.text = value; });
+    const editorDraft = screenshotNoteEditor!;
+    const editor = editorField(`feedback-screenshot-note-${state.id}-${noteIndex ?? "new"}`, noteIndex === null ? "New screenshot note" : `Screenshot note ${noteIndex + 1}`, "Add context for this screenshot", editorDraft.text, (value) => { editorDraft.text = value; });
     return node("div", { className: "afw-comment-item" }, [
       editor.field,
       node("div", { className: "afw-actions" }, [
         button(noteIndex === null ? "Add" : "Save", "afw-button secondary", () => {
           const note = editor.control.value.trim();
           if (!note) return;
-          const notes = noteIndex === null ? [...state.notes, note] : state.notes.map((item, index) => index === noteIndex ? note : item);
           screenshotNoteEditor = null;
-          updateScreenshotNotes(state.id, notes);
+          draft.saveNote(state.id, noteIndex, note);
         }),
         button("Cancel", "afw-button ghost", () => {
           screenshotNoteEditor = null;
@@ -748,7 +690,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
       ignore: (target) => root.contains(target as Node),
       onPick: (metadata) => {
         const selectedPage = pageContext();
-        selectedElement = elementComments.some((item) => samePage(item.page, selectedPage) && sameElement(item.element, metadata)) ? null : metadata;
+        selectedElement = draft.view().elementComments.some((item) => samePage(item.page, selectedPage) && sameElement(item.element, metadata)) ? null : metadata;
         selectedElementPage = selectedElement ? selectedPage : null;
         selectedElementText = "";
         if (selectedElement) expandedItem = null;
@@ -775,17 +717,14 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
       },
       onRecorded: (session, recording) => {
         syncRecordingSession(session);
-        const nextState: RecordingState = {
+        const nextState: PersistedRecordingState = {
           ...recording,
           id: `recording-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-          url: URL.createObjectURL(recording.blob),
           contentType: recording.mimeType,
           createdAt: new Date().toISOString(),
         };
-        recordingStates = [nextState, ...recordingStates];
-        activeRecordingId = nextState.id;
         expandedItem = { kind: "recording", id: nextState.id };
-        commitFeedback();
+        draft.addRecording(nextState);
       },
     });
     render();
@@ -817,19 +756,14 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
       }
       const capture = selectionRect ? await cropScreenshotCapture(baseCapture, selectionRect) : baseCapture;
       if (operation.signal.aborted) return;
-      const dataUrl = await blobToDataUrl(capture.blob);
-      if (operation.signal.aborted) return;
       const annotations = await annotateCaptureOnPage(capture, [], operation.signal);
       if (!annotations || operation.signal.aborted) return;
       const annotatedBlob = annotations.length > 0 ? await composeScreenshotBlob(capture, annotations) : capture.blob;
       if (operation.signal.aborted) return;
-      const nextState: ScreenshotState = {
+      const nextState: PersistedScreenshotState = {
         id: `screenshot-${Date.now()}-${Math.random().toString(36).slice(2)}`,
         blob: annotatedBlob,
-        url: URL.createObjectURL(annotatedBlob),
         originalBlob: capture.blob,
-        originalUrl: URL.createObjectURL(capture.blob),
-        dataUrl,
         width: capture.width,
         height: capture.height,
         contentType: annotatedBlob.type || capture.contentType || capture.blob.type || "image/png",
@@ -839,11 +773,8 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
         notes: [],
         page: capturedPage,
       };
-      finalizePendingUndo();
-      screenshotStates = [nextState, ...screenshotStates];
-      activeScreenshotId = nextState.id;
       expandedItem = { kind: "screenshot", id: nextState.id };
-      persistDraft();
+      draft.addScreenshot(nextState);
     } catch (error) {
       if (!operation.signal.aborted) {
         screenshotError = error instanceof Error ? error.message : "Screenshot capture failed. Try sharing the screen again.";
@@ -854,7 +785,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   }
 
   function downloadRecording(state: RecordingState) {
-    const index = recordingStates.findIndex((item) => item.id === state.id);
+    const index = draft.view().recordings.findIndex((item) => item.id === state.id);
     downloadBlob(state.blob, `feedback-recording-${index + 1 || Date.now()}.${state.extension}`);
   }
 
@@ -906,18 +837,11 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   }
 
   async function updateScreenshotAnnotations(id: string, annotations: ScreenshotAnnotation[], signal: AbortSignal) {
-    const state = screenshotStates.find((item) => item.id === id);
+    const state = draft.view().screenshots.find((item) => item.id === id);
     if (!state) return;
     const blob = await composeScreenshotBlob({ blob: state.originalBlob, width: state.width, height: state.height }, annotations);
-    if (signal.aborted || !screenshotStates.includes(state)) return;
-    URL.revokeObjectURL(state.url);
-    screenshotStates = screenshotStates.map((item) => item.id === id ? { ...item, blob, url: URL.createObjectURL(blob), contentType: blob.type || "image/png", annotations } : item);
-    commitFeedback();
-  }
-
-  function updateScreenshotNotes(id: string, notes: string[]) {
-    screenshotStates = screenshotStates.map((item) => item.id === id ? { ...item, notes } : item);
-    commitFeedback();
+    if (signal.aborted) return;
+    draft.replaceScreenshot(state, blob, annotations);
   }
 
   async function exportFeedbackZip(snapshot: FeedbackExportSnapshot) {
@@ -925,46 +849,13 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     downloadBlob(zip, `feedback-${resolved.projectKey}-${resolved.reviewSessionId || "ad-hoc"}-${Date.now()}.zip`);
   }
 
-  function hasCommittedFeedback() {
-    return elementComments.length > 0 || screenshotStates.length > 0 || recordingStates.length > 0;
-  }
-
-  function draftSnapshot(): FeedbackDraft {
-    return {
-      elementComments,
-      recordings: recordingStates.map(({ url: _url, ...state }) => state),
-      screenshots: screenshotStates.map(({ url: _url, originalUrl: _originalUrl, dataUrl: _dataUrl, ...state }) => state),
-      activeRecordingId,
-      activeScreenshotId,
-    };
-  }
-
-  function persistDraft() {
-    persistence.save();
-  }
-
-  function commitFeedback() {
-    finalizePendingUndo();
-    persistDraft();
-    render();
-  }
-
   async function clearFeedback() {
-    await persistence.ready;
     if (unmounted) return;
     clearingFeedback = true;
     try {
-      await persistence.clear(() => {
+      await draft.clear(() => {
         cancelScreenshotOperation();
-        finalizePendingUndo();
-        recordingStates.forEach(revokeRecording);
         releaseAllRecordingMedia();
-        screenshotStates.forEach(revokeScreenshot);
-        elementComments = [];
-        recordingStates = [];
-        screenshotStates = [];
-        activeRecordingId = null;
-        activeScreenshotId = null;
         expandedItem = null;
         footerMenuOpen = false;
         selectedElement = null;
@@ -976,7 +867,6 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
         screenshotNoteEditor = null;
         lastExportSnapshot = null;
         clearConfirmation = false;
-        render();
       });
     } finally {
       clearingFeedback = false;
@@ -990,14 +880,11 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
       if (unmounted) return;
       unmounted = true;
       cancelScreenshotOperation();
-      persistence.dispose();
+      draft.dispose();
       stopPicker?.();
       recordingSession?.discard();
       releaseSharedScreenCapture(screenshotCaptureOwner);
-      finalizePendingUndo();
-      recordingStates.forEach(revokeRecording);
       releaseAllRecordingMedia();
-      screenshotStates.forEach(revokeScreenshot);
       root.remove();
       style.remove();
     },
