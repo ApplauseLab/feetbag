@@ -116,7 +116,7 @@ Apps using live updates must allow the hosted runtime origin:
 - `connect-src https://yes6jdo7psprcjve4b4vhpwmgi0hgquo.lambda-url.eu-central-1.on.aws` for the manifest request.
 - `script-src https://yes6jdo7psprcjve4b4vhpwmgi0hgquo.lambda-url.eu-central-1.on.aws` for direct ESM runtime imports.
 - `script-src blob:` when using `runtimeLoadMode: "fetch"`.
-- `font-src https://fonts.gstatic.com` to use the JetBrains Mono brand typeface. Without it, the widget falls back to the host's local monospace font.
+- `font-src https://fonts.gstatic.com` to use the Geist sans typeface. Without it, the widget falls back to local sans-serif fonts.
 - `blob:` if the app restricts media or download URLs.
 
 ### React/Vite
@@ -170,7 +170,7 @@ Reviewers can also click `Add screenshot`, choose `Entire surface` or `Area`, gr
 
 Starting a recording first shows in-widget permission copy, then asks for a new screen share and microphone access. Each recording owns that capture rather than reusing a screenshot share. Current Chromium uses Web Audio to mix browser-provided display audio and microphone narration into one recorder audio track; microphone denial and unavailable display audio degrade to the remaining source or video-only. The toolbar shows elapsed time and separate microphone/display-audio status, and microphone mute changes the mix gain without ending microphone capture.
 
-Feetbag prefers WebM with Opus and falls back to another `MediaRecorder` format supported by the browser. After recording stops, preview, download, JSON metadata, and ZIP paths use the container identity reported by the recorder or its chunks; output with an unknown identity is rejected instead of being mislabeled. Primary recording previews are audible; navigation thumbnails are muted. This mixed-audio implementation is covered by browser-like automation but still requires real-Chromium audibility acceptance before release. Non-Chromium behavior is capability-based rather than guaranteed.
+Feetbag prefers WebM with Opus and falls back to another `MediaRecorder` format supported by the browser. After recording stops, preview, download, JSON metadata, and ZIP paths use the container identity reported by the recorder or its chunks; output with an unknown identity is rejected instead of being mislabeled. Primary recording previews are audible; navigation thumbnails are muted. Mixed-audio behavior is covered by session/widget tests and Chromium fake-media flows; physical-device/share-dialog audibility remains an environment-specific acceptance check. Non-Chromium behavior is capability-based rather than guaranteed.
 
 While recording, reviewers can draw, circle, rectangle, arrow, or add text to the live overlay. `Navigate` leaves the page interactive for scrolling and host controls; `Select` enables canvas selection, movement, four-corner resizing, text editing, keyboard deletion, and Escape deselection without stopping the recording. Move and resize previews update continuously and each completed manipulation is one Undo step. Double-click selected-mode text to edit it in place; blank text deletes the annotation and Escape cancels the edit.
 
@@ -210,12 +210,14 @@ Browsers do not allow silent screenshots or recordings from arbitrary pages. Vis
 - `src/capture/` - screen capture, area selection, the element picker, and stream and image helpers.
 - `src/annotation/` - the annotation canvas (`canvas.ts`: tools, gestures, selection, undo, and text editing) with its geometry, rendering, and inline text editor; the screenshot editor and the recording overlay are the two views built on it.
 - `src/recording/` - the recording session (`session.ts`: share prompt, recorder lifecycle, on-page controls, cleanup) with its audio mixing and format selection.
-- `src/draft/` and `src/draft-store.ts` - feedback items, hydration/save ordering and conflict handling, and IndexedDB storage.
+- `src/draft/` and `src/draft-store.ts` - owned committed items, removal undo and attachment URLs (`model.ts`), hydration/save ordering and conflict handling, and IndexedDB storage.
 - `src/export/` - report/attachment snapshots (`package.ts`) and the ZIP writer. Filenames are assigned once for both metadata and attachments.
 - `src/page-context.ts` and `src/page-navigation.ts` - page metadata and same-document navigation.
 
 ## Planning
 
+- `docs/ARCHITECTURE.md` maps ownership, lifecycles, and focused test suites; `docs/GLOSSARY.md` defines shared domain terms.
+- `docs/EXPORT-PERFORMANCE.md` records reproducible ZIP memory/timing measurements and remaining limits.
 - `docs/HANDOVER.md` is the current operational handover and next-session entry point.
 - `docs/adr/0001-live-loader-and-pinned-runtime.md` records the package/runtime deployment architecture.
 - `docs/PHASES.md` tracks Feetbag phases and extraction readiness.

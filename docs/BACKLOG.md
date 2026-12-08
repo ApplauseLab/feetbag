@@ -22,17 +22,20 @@ high-context report with metadata and session replay.
 
 ## Current V1 Scope
 
+Source status reconciled 2026-12-08. This is the product backlog, not the current
+deployment ledger. See [Handover](HANDOVER.md), [Architecture](ARCHITECTURE.md), and
+[Export Performance](EXPORT-PERFORMANCE.md) for operations, ownership, and measured limits.
+
 - Local-only ZIP export.
-- Unlimited element comment groups.
-- Unlimited screenshots.
-- Unlimited recordings.
+- Multiple element comment groups, screenshots, and recordings; no product count
+  cap, but browser storage/memory and classic ZIP format limits still apply.
 - Editable/resizable screenshot annotations.
 - Full annotation layer data in `feedback.json`.
 - Route/browser/element reproduction context.
 
 ## Implemented
 
-- `@applause/feetbag` package with `mountFeedbackWidget(config)`.
+- `@applauselab/feetbag` package with `mountFeedbackWidget(config)`.
 - Self-contained injected CSS.
 - Element comments grouped by selected element with add/edit/remove.
 - Route/browser/element context in JSON.
@@ -109,7 +112,11 @@ Acceptance:
 
 Goal: make recording safer and clearer.
 
-Status: FW3 recording audio and lifecycle work is implemented locally and automated; real Chromium audio acceptance and release are pending.
+Status: Recording audio/lifecycle implementation is committed and covered by
+session, widget-integration, and Chromium e2e tests. Generated-tone Chrome
+verification is historical evidence; physical-device/share-dialog audibility
+still requires environment-specific acceptance. Deployment state is checked
+separately rather than inferred from this backlog.
 
 Scope:
 
