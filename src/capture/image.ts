@@ -14,20 +14,6 @@ export function imageFromBlob(blob: Blob): Promise<HTMLImageElement> {
   });
 }
 
-export async function blobToDataUrl(blob: Blob): Promise<string> {
-  const bytes = new Uint8Array(await blob.arrayBuffer());
-  let binary = "";
-  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
-  }
-  return `data:${blob.type || "application/octet-stream"};base64,${window.btoa(binary)}`;
-}
-
-async function dataUrlToBlob(dataUrl: string, contentType: string) {
-  const response = await fetch(dataUrl);
-  return new Blob([await response.arrayBuffer()], { type: contentType });
-}
-
 export async function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => {
