@@ -26,9 +26,11 @@ import {
   X,
 } from "lucide";
 import { feetbagLogo } from "./widget/logo";
+import { resolveTheme, themeCss, type FeedbackWidgetThemeName } from "./widget/theme";
 import { FeedbackDraftConflictError, openFeedbackDraft, type FeedbackDraftStore } from "./draft-store";
 import { observePageNavigation } from "./page-navigation";
 
+export type { FeedbackWidgetThemeName } from "./widget/theme";
 export type FeedbackType = "bug" | "ux_feedback" | "feature_request" | "question";
 export type FeedbackPriority = "high" | "medium" | "low";
 
@@ -94,6 +96,8 @@ export interface FeedbackWidgetConfig {
   readonly release?: string | null;
   readonly enabled?: boolean;
   readonly triggerLabel?: string;
+  /** Brand theme: logo and colours. Defaults to DEFAULT_THEME. */
+  readonly theme?: FeedbackWidgetThemeName;
   readonly screenshotProvider?: () => Promise<FeedbackScreenshotCapture>;
 }
 
@@ -358,7 +362,7 @@ const styles = `
 .afw-root *{box-sizing:border-box}
 .afw-trigger,.afw-button{border:0;border-radius:999px;background:#171717;color:white;cursor:pointer;font:inherit;font-weight:500;box-shadow:0 12px 28px rgba(0,0,0,.22)}
 .afw-recording-timer{font-variant-numeric:tabular-nums}
-.afw-trigger{padding:14px 18px;color:#00ff4e}.afw-trigger-logo{display:block;width:56px;height:56px;padding:0;border-radius:13px;background:transparent}.afw-trigger-logo .afw-logo{display:block;width:100%;height:100%}.afw-trigger-close{display:grid;place-items:center;width:48px;height:48px;padding:0}.afw-trigger-close .afw-action-icon{width:20px;height:20px}.afw-button{padding:10px 14px}.afw-button.secondary{border:1px solid #d4d4d4;background:white;color:#171717;box-shadow:none}.afw-button.ghost{background:transparent;color:#525252;box-shadow:none}.afw-button:disabled{cursor:not-allowed;opacity:.5}
+.afw-trigger{padding:14px 18px}.afw-trigger-logo{display:block;width:56px;height:56px;padding:0;border-radius:13px;background:transparent}.afw-trigger-logo .afw-logo{display:block;width:100%;height:100%}.afw-trigger-close{display:grid;place-items:center;width:48px;height:48px;padding:0}.afw-trigger-close .afw-action-icon{width:20px;height:20px}.afw-button{padding:10px 14px}.afw-button.secondary{border:1px solid #d4d4d4;background:white;color:#171717;box-shadow:none}.afw-button.ghost{background:transparent;color:#525252;box-shadow:none}.afw-button:disabled{cursor:not-allowed;opacity:.5}
 .afw-sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}.afw-action-icon{width:22px;height:22px;display:block;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .afw-panel{position:relative;width:min(440px,calc(100vw - 32px));max-height:calc(100vh - 96px);overflow:auto;margin-bottom:12px;border:1px solid #e5e5e5;border-radius:24px;background:white;box-shadow:0 24px 60px rgba(0,0,0,.25)}
 .afw-form{display:grid;gap:16px;padding:16px 16px 0}.afw-row{display:grid;grid-template-columns:1fr 1fr;gap:12px}.afw-field{display:grid;gap:6px}.afw-field label{display:block;color:#171717;font-family:inherit;font-size:13px;font-weight:500;line-height:1.4;letter-spacing:normal;text-transform:none}.afw-field textarea,.afw-field input,.afw-field select{font-family:inherit;letter-spacing:normal;text-transform:none}.afw-field input,.afw-field textarea,.afw-field select{width:100%;border:1px solid #d4d4d4;border-radius:10px;background:white;padding:10px 11px;color:#171717;font:inherit}.afw-field textarea{min-height:88px;resize:vertical}.afw-actions{display:flex;flex-wrap:wrap;gap:8px}.afw-primary-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.afw-primary-actions .afw-button{display:flex;align-items:center;justify-content:center;min-width:0;min-height:40px;padding:9px 6px;font-size:12px;line-height:1.15;text-align:center;white-space:normal;box-shadow:none}.afw-box{border:1px dashed #d4d4d4;border-radius:14px;background:#fafafa;padding:12px;color:#525252}.afw-comment-actions{display:flex;flex-shrink:0;flex-wrap:wrap;gap:6px;justify-content:flex-end}.afw-comment-actions .afw-button{padding:6px 9px;font-size:12px}.afw-comment-actions .afw-icon-button{display:grid;place-items:center;width:30px;height:30px;padding:0}.afw-comment-actions .afw-icon-button .afw-action-icon{width:16px;height:16px}.afw-comment-row{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;border-top:1px solid #eee;padding-top:8px}.afw-comment-row:first-of-type{border-top:0;padding-top:0}.afw-comment-item{display:grid;gap:6px;border-top:1px solid #eee;padding-top:8px}.afw-comment-item:first-of-type{border-top:0;padding-top:0}.afw-comment-text{display:-webkit-box;flex:1;min-width:0;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:3;white-space:pre-wrap;overflow-wrap:anywhere;color:#171717}.afw-small{font-size:12px;color:#737373}.afw-route{overflow-wrap:anywhere;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}.afw-video{width:100%;border-radius:14px;background:black}.afw-screenshot-wrap{position:relative;overflow:hidden;border:1px solid #d4d4d4;border-radius:14px;background:#111}.afw-screenshot{display:block;width:100%;height:auto}.afw-annotation{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}.afw-picker-help{margin-bottom:12px;border:1px solid #e5e5e5;border-radius:999px;background:white;padding:10px 14px;box-shadow:0 12px 28px rgba(0,0,0,.18)}
@@ -382,20 +386,20 @@ const styles = `
 .afw-menu{position:absolute;right:0;bottom:calc(100% + 6px);display:grid;min-width:200px;padding:4px;border:1px solid #e5e5e5;border-radius:12px;background:white;box-shadow:0 12px 28px rgba(0,0,0,.14)}.afw-menu-item{border:0;border-radius:8px;background:transparent;padding:9px 10px;color:#171717;font:inherit;text-align:left;cursor:pointer}.afw-menu-item:hover{background:#f5f5f5}.afw-menu-item.danger{color:#b91c1c}
 .afw-confirm{display:grid;gap:4px;border:1px solid #e5e5e5;border-radius:14px;background:white;padding:14px;box-shadow:0 12px 28px rgba(0,0,0,.1)}.afw-confirm-title{font-size:14px}.afw-confirm-text{color:#525252;font-size:13px}.afw-confirm-actions{display:flex;gap:8px;margin-top:10px}.afw-confirm-actions .afw-button{padding:8px 14px;border-radius:10px;font-size:12px;box-shadow:none}.afw-button.afw-danger{background:#dc2626;color:white}.afw-button.afw-danger:hover{background:#b91c1c}
 .afw-undo{display:flex;align-items:center;justify-content:space-between;gap:8px;border-radius:10px;background:#171717;padding:6px 6px 6px 12px;color:white;font-size:13px}.afw-undo .afw-button{background:transparent;padding:6px 10px;color:white;font-size:12px;box-shadow:none}.afw-undo .afw-button:hover{background:rgba(255,255,255,.12)}
-.afw-root,.afw-selection-overlay,.afw-page-annotation,.afw-recording-annotation{--afw-accent:#2f55f5;--afw-ink:#1d1d1f;--afw-muted:#6e6e73;--afw-hairline:rgba(0,0,0,.09);--afw-ring:0 0 0 3px rgba(47,85,245,.32)}
 .afw-root{color:var(--afw-ink)}
-.afw-trigger,.afw-button{border-radius:9px;background:#151a3d;transition:background-color .12s ease,box-shadow .12s ease,filter .12s ease,transform .12s ease}
-.afw-trigger:focus-visible,.afw-button:focus-visible,.afw-menu-item:focus-visible{outline:0;box-shadow:var(--afw-ring)}
+[class*="afw-"]{--afw-ink:#1d1d1f;--afw-muted:#6e6e73;--afw-hairline:rgba(0,0,0,.09);--afw-focus:0 0 0 3px var(--afw-ring)}
+.afw-trigger,.afw-button{border-radius:9px;background:var(--afw-strong);color:var(--afw-on-strong);transition:background-color .12s ease,box-shadow .12s ease,filter .12s ease,transform .12s ease}
+.afw-trigger:focus-visible,.afw-button:focus-visible,.afw-menu-item:focus-visible{outline:0;box-shadow:var(--afw-focus)}
 .afw-trigger{border-radius:13px;box-shadow:0 0 0 .5px rgba(0,0,0,.3),0 10px 24px rgba(0,0,0,.28),0 2px 6px rgba(0,0,0,.18)}
 .afw-trigger:hover{transform:translateY(-1px)}.afw-trigger:active{transform:scale(.96)}
 .afw-trigger.afw-trigger-logo{background:transparent}
-.afw-trigger-close{width:56px;height:56px;background:#1a1a1a;color:#00ff4e}
-.afw-trigger-close .afw-action-icon{width:22px;height:22px;stroke-width:2.5}
-.afw-panel{border:0;border-radius:16px;background:rgba(246,246,248,.84);-webkit-backdrop-filter:blur(30px) saturate(180%);backdrop-filter:blur(30px) saturate(180%);box-shadow:0 0 0 .5px rgba(0,0,0,.18),inset 0 0 0 .5px rgba(255,255,255,.6),0 24px 60px rgba(10,16,60,.26),0 6px 16px rgba(10,16,60,.1)}
+.afw-trigger-close{width:56px;height:56px;background:var(--afw-tile);color:var(--afw-tile-ink)}
+.afw-trigger-close .afw-action-icon{width:22px;height:22px;stroke-width:2.5;filter:var(--afw-tile-glow)}
+.afw-panel{border:0;border-radius:16px;background:rgba(246,246,248,.84);-webkit-backdrop-filter:blur(30px) saturate(180%);backdrop-filter:blur(30px) saturate(180%);box-shadow:0 0 0 .5px rgba(0,0,0,.18),inset 0 0 0 .5px rgba(255,255,255,.6),0 24px 60px rgba(var(--afw-shadow-rgb),.26),0 6px 16px rgba(var(--afw-shadow-rgb),.1)}
 .afw-form{gap:14px;padding:14px 14px 0}
 .afw-button.secondary,.afw-item-list,.afw-menu,.afw-confirm{border:0;background:white;box-shadow:0 0 0 .5px rgba(0,0,0,.16),0 1px 2px rgba(0,0,0,.08)}
-.afw-button.secondary:focus-visible{box-shadow:0 0 0 .5px rgba(0,0,0,.16),var(--afw-ring)}
-.afw-button.secondary:hover{background:#f4f6ff}.afw-button.secondary:active{background:#e9edff}
+.afw-button.secondary:focus-visible{box-shadow:0 0 0 .5px rgba(0,0,0,.16),var(--afw-focus)}
+.afw-button.secondary{color:var(--afw-ink)}.afw-button.secondary:hover{background:var(--afw-tint)}.afw-button.secondary:active{background:var(--afw-tint-strong)}
 .afw-button.ghost{color:var(--afw-muted)}.afw-button.ghost:hover{background:rgba(0,0,0,.06)}
 .afw-primary-actions{gap:8px}
 .afw-primary-actions .afw-icon-button{min-height:38px;border-radius:9px!important;font-weight:500;color:var(--afw-ink)}
@@ -407,27 +411,29 @@ const styles = `
 .afw-empty,.afw-small,.afw-item-summary,.afw-section-title,.afw-confirm-text{color:var(--afw-muted)}
 .afw-field label,.afw-comment-text,.afw-menu-item{color:var(--afw-ink)}
 .afw-field input,.afw-field textarea,.afw-field select{border:0;border-radius:8px;box-shadow:0 0 0 .5px rgba(0,0,0,.2),inset 0 1px 1.5px rgba(0,0,0,.06);outline:0}
-.afw-field input:focus,.afw-field textarea:focus,.afw-field select:focus{box-shadow:0 0 0 .5px var(--afw-accent),var(--afw-ring)}
+.afw-field input:focus,.afw-field textarea:focus,.afw-field select:focus{box-shadow:0 0 0 .5px var(--afw-accent),var(--afw-focus)}
 .afw-item-list{border-radius:10px}.afw-item+.afw-item{border-top-color:var(--afw-hairline)}
-.afw-item-toggle:hover,.afw-item.expanded .afw-item-toggle,.afw-item-body{background:#f7f8fb}
+.afw-item-toggle:hover,.afw-item.expanded .afw-item-toggle,.afw-item-body{background:var(--afw-wash)}
 .afw-item-toggle:focus-visible{outline:2px solid var(--afw-accent)}
-.afw-item-media{border-radius:6px;background:#eceef4;color:var(--afw-muted)}
+.afw-item-media{border-radius:6px;background:var(--afw-wash-strong);color:var(--afw-muted)}
 .afw-item-actions{border-top-color:var(--afw-hairline)}
 .afw-footer{margin:0 -14px;padding:12px 14px 14px;border-top:1px solid var(--afw-hairline);background:rgba(246,246,248,.72);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
-.afw-export{min-height:36px;border:0;background:linear-gradient(#4c7dff,#2f55f5);color:white;font-weight:600;box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 0 0 .5px #1f3fd0,0 1px 3px rgba(20,40,160,.4)}
-.afw-export:hover{background:linear-gradient(#4c7dff,#2f55f5);filter:brightness(1.06)}.afw-export:active{filter:brightness(.94)}
-.afw-export:focus-visible{box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 0 0 .5px #1f3fd0,var(--afw-ring)}
-.afw-menu{border-radius:10px;background:rgba(250,250,252,.92);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);box-shadow:0 0 0 .5px rgba(0,0,0,.18),0 12px 32px rgba(10,16,60,.2)}
-.afw-menu-item{border-radius:6px;padding:7px 10px}.afw-menu-item:hover{background:var(--afw-accent);color:white}.afw-menu-item.danger:hover{background:#dc2626;color:white}
+.afw-export,.afw-page-annotation-save{border:0;background:var(--afw-accent-fill);color:var(--afw-on-accent);font-weight:600;box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 0 0 .5px var(--afw-accent-edge),0 1px 3px rgba(var(--afw-shadow-rgb),.35)}
+.afw-export{min-height:36px}
+.afw-export:hover,.afw-page-annotation-save:hover{background:var(--afw-accent-fill);filter:brightness(1.06)}.afw-export:active,.afw-page-annotation-save:active{filter:brightness(.94)}
+.afw-export:focus-visible,.afw-page-annotation-save:focus-visible{box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 0 0 .5px var(--afw-accent-edge),var(--afw-focus)}
+.afw-menu{border-radius:10px;background:rgba(250,250,252,.92);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);box-shadow:0 0 0 .5px rgba(0,0,0,.18),0 12px 32px rgba(var(--afw-shadow-rgb),.2)}
+.afw-menu-item{border-radius:6px;padding:7px 10px}.afw-menu-item:hover{background:var(--afw-tint-strong)}.afw-menu-item.danger:hover{background:#dc2626;color:white}
 .afw-confirm{border-radius:12px}.afw-confirm-actions .afw-button{border-radius:8px}
-.afw-undo{background:#151a3d}
-.afw-button.afw-recording-stop{background:#dc2626}
-.afw-picker-help,.afw-selection-help,.afw-page-annotation-toolbar,.afw-recording-annotation-toolbar{border:0;border-radius:14px;box-shadow:0 0 0 .5px rgba(0,0,0,.18),0 12px 32px rgba(10,16,60,.22)}
+.afw-undo{background:var(--afw-strong);color:var(--afw-on-strong)}
+.afw-button.afw-recording-stop{background:#dc2626;color:white}
+.afw-picker-help,.afw-selection-help,.afw-page-annotation-toolbar,.afw-recording-annotation-toolbar{border:0;border-radius:14px;box-shadow:0 0 0 .5px rgba(0,0,0,.18),0 12px 32px rgba(var(--afw-shadow-rgb),.22)}
 .afw-picker-help,.afw-selection-help{border-radius:10px;font-weight:500}
+.afw-selection-overlay,.afw-page-annotation,.afw-page-annotation-toolbar,.afw-recording-annotation-toolbar{font:14px/1.45 "AFW Geist",Geist,Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
 .afw-recording-toolbar-handle{border-radius:8px}
 .afw-page-annotation{outline-color:var(--afw-accent)}
-.afw-page-annotation-save{background:linear-gradient(#4c7dff,#2f55f5);color:white}
-.afw-selection-box{border-color:var(--afw-accent);background:rgba(47,85,245,.14)}
+.afw-selection-box{border-color:var(--afw-accent);background:var(--afw-selection)}
+.afw-hover-box{position:fixed;z-index:2147483646;pointer-events:none;border:2px solid var(--afw-accent);border-radius:6px;background:var(--afw-selection)}
 @media (max-width:520px){.afw-root{right:12px;bottom:12px}.afw-row{grid-template-columns:1fr}.afw-panel{width:calc(100vw - 24px)}.afw-recording-annotation-toolbar{width:calc(100vw - 16px);bottom:calc(8px + env(safe-area-inset-bottom));max-height:calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom))}.afw-recording-annotation-toolbar .afw-button,.afw-recording-toolbar-handle{min-width:44px;min-height:44px}}
 `;
 
@@ -441,6 +447,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     reviewSessionId: config.reviewSessionId ?? params.get("feedbackSession"),
     release: config.release ?? params.get("release"),
     triggerLabel: config.triggerLabel ?? "Feetbag",
+    theme: resolveTheme(config.theme),
   };
 
   let open = false;
@@ -485,7 +492,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   const recordingThumbnails = new Map<string, HTMLVideoElement>();
 
   const style = document.createElement("style");
-  style.textContent = styles;
+  style.textContent = styles + themeCss(resolved.theme);
   document.head.appendChild(style);
 
   const root = document.createElement("div");
@@ -512,7 +519,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
       footerMenuOpen = false;
       render();
     };
-    const trigger = open ? iconButton("Close Feetbag", closeIcon(), toggleOpen, "afw-trigger afw-trigger-close") : iconButton(resolved.triggerLabel, feetbagLogo(), toggleOpen, "afw-trigger afw-trigger-logo");
+    const trigger = open ? iconButton("Close Feetbag", closeIcon(), toggleOpen, "afw-trigger afw-trigger-close") : iconButton(resolved.triggerLabel, feetbagLogo(resolved.theme), toggleOpen, "afw-trigger afw-trigger-logo");
     root.append(trigger);
   }
 
@@ -3502,7 +3509,7 @@ async function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
 
 function startElementPicker(options: ElementPickerOptions): () => void {
   const hoverBox = document.createElement("div");
-  Object.assign(hoverBox.style, { position: "fixed", zIndex: "2147483646", pointerEvents: "none", border: "2px solid #f59e0b", background: "rgba(245,158,11,.16)", borderRadius: "6px" });
+  hoverBox.className = "afw-hover-box";
   document.documentElement.appendChild(hoverBox);
 
   function onMove(event: MouseEvent) {

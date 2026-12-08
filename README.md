@@ -89,6 +89,22 @@ import { mountFeedbackWidget } from "@applauselab/feetbag/runtime";
 const feedbackWidget = mountFeedbackWidget({ projectKey: "guardiola", environment: "staging" });
 ```
 
+## Theme
+
+The widget ships three brand themes. Each pairs a logo set in `assets/brand/` with the widget colours:
+
+| Theme | Logo assets | Look |
+| --- | --- | --- |
+| `green-gradient` (default) | `assets/brand/green-gradient/` | Dark-to-green gradient tile, green gradient buttons |
+| `green` | `assets/brand/green/` | ApplauseLab/Yap colours: `#00ff4e` on `#1a1a1a` |
+| `blue` | `assets/brand/` | Navy tile, blue gradient buttons |
+
+```ts
+mountFeedbackWidget({ projectKey: "guardiola", environment: "staging", theme: "blue" });
+```
+
+Change the default for every host app with `DEFAULT_THEME` in `src/widget/theme.ts`. To add a theme, add its tokens to `THEMES` there and its icon to `src/widget/logo.ts`. The demo accepts `?theme=<name>`.
+
 ## CSP
 
 Apps using live updates must allow the hosted runtime origin:
