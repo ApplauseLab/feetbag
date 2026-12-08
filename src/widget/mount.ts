@@ -99,6 +99,8 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   let selecting = false;
   let selectedElement: FeedbackSelectedElement | null = null;
   let selectedElementPage: FeedbackPageContext | null = null;
+  let selectedElementText = "";
+  let additionalCommentText = "";
   let elementComments: FeedbackElementComment[] = [];
   let recordingError: string | null = null;
   let screenshotError: string | null = null;
@@ -111,19 +113,19 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   let stopPicker: (() => void) | null = null;
   let lastExportSnapshot: FeedbackExportSnapshot | null = null;
   let addingCommentIndex: number | null = null;
-  let editingComment: { readonly elementIndex: number; readonly commentIndex: number } | null = null;
+  let editingComment: { readonly elementIndex: number; readonly commentIndex: number; text: string } | null = null;
   let expandedItem: ExpandedItem | null = null;
   let pendingUndo: PendingUndo | null = null;
   let footerMenuOpen = false;
   let itemSummaryIds = 0;
   let clearingFeedback = false;
   const widgetId = Math.random().toString(36).slice(2, 10);
-  let screenshotNoteEditor: { readonly screenshotId: string; readonly noteIndex: number | null } | null = null;
+  let screenshotNoteEditor: { readonly screenshotId: string; readonly noteIndex: number | null; text: string } | null = null;
   let showScreenshotChoices = false;
   let clearConfirmation = false;
   let panelOpenRendered = false;
-  const teardownController = new AbortController();
   const screenshotCaptureOwner = {};
+  let screenshotOperation: AbortController | null = null;
   const recordingPlayers = new Map<string, HTMLVideoElement>();
   const recordingThumbnails = new Map<string, HTMLVideoElement>();
 
@@ -156,6 +158,11 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   });
 
   function render() {
+    if (unmounted) return;
+    const focused = document.activeElement;
+    const editorFocus = focused instanceof HTMLTextAreaElement && root.contains(focused)
+      ? { id: focused.id, start: focused.selectionStart, end: focused.selectionEnd, direction: focused.selectionDirection, scrollTop: focused.scrollTop }
+      : null;
     const previousPanel = root.querySelector<HTMLElement>(".afw-panel");
     const previousPanelScrollTop = previousPanel?.scrollTop ?? 0;
     root.replaceChildren();
@@ -175,6 +182,21 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     };
     const trigger = open ? iconButton("Close Feetbag", closeIcon(), toggleOpen, "afw-trigger afw-trigger-close") : iconButton(resolved.triggerLabel, feetbagLogo(resolved.theme), toggleOpen, "afw-trigger afw-trigger-logo");
     root.append(trigger);
+    if (editorFocus) {
+      const control = [...root.querySelectorAll("textarea")].find((item) => item.id === editorFocus.id);
+      if (control) {
+        control.focus({ preventScroll: true });
+        control.setSelectionRange(editorFocus.start, editorFocus.end, editorFocus.direction);
+        control.scrollTop = editorFocus.scrollTop;
+      }
+    }
+  }
+
+  function editorField(id: string, label: string, placeholder: string, value: string, onInput: (value: string) => void) {
+    const editor = textarea(id, label, placeholder, false);
+    editor.control.value = value;
+    editor.control.addEventListener("input", () => onInput(editor.control.value));
+    return editor;
   }
 
   function panel() {
@@ -214,7 +236,6 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
         url: window.location.href, path: window.location.pathname || "/",
         page: pageContext(), browser: browserMetadata(), createdAt: new Date().toISOString(),
       });
-      selectedElement = null;
       void exportFeedbackZip(lastExportSnapshot);
       render();
     });
@@ -317,7 +338,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   function elementBox() {
     if (!selectedElement) return node("div");
     const element = selectedElement;
-    const comment = textarea("feedback-element-comment", "Comment for this element", "", false);
+    const comment = editorField("feedback-element-comment", "Comment for this element", "", selectedElementText, (value) => { selectedElementText = value; });
     return node("div", { className: "afw-box afw-element-box" }, [
       node("strong", { text: "New comment" }),
       node("div", { className: "afw-small", text: elementDisplayName(element) }),
@@ -333,11 +354,13 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
           editingComment = null;
           selectedElement = null;
           selectedElementPage = null;
+          selectedElementText = "";
           commitFeedback();
         }),
         button("Cancel", "afw-button ghost", () => {
           selectedElement = null;
           selectedElementPage = null;
+          selectedElementText = "";
           render();
         }),
       ]),
@@ -444,7 +467,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
           ...(adding ? [screenshotNoteForm(state)] : []),
           itemActions(
             adding ? [] : [iconTextButton("Add note", plusIcon(), "afw-button ghost afw-item-add", () => {
-              screenshotNoteEditor = { screenshotId: state.id, noteIndex: null };
+              screenshotNoteEditor = { screenshotId: state.id, noteIndex: null, text: "" };
               render();
             })],
             [
@@ -514,6 +537,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
         itemActions(
           addingCommentIndex === index ? [] : [iconTextButton("Add comment", plusIcon(), "afw-button ghost afw-item-add", () => {
             addingCommentIndex = index;
+            additionalCommentText = "";
             editingComment = null;
             render();
           })],
@@ -584,7 +608,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   }
 
   function addCommentEditor(elementIndex: number) {
-    const editor = textarea(`feedback-new-comment-${elementIndex}`, "Add comment to this element", "Add another note about this component", false);
+    const editor = editorField(`feedback-new-comment-${elementIndex}`, "Add comment to this element", "Add another note about this component", additionalCommentText, (value) => { additionalCommentText = value; });
     return node("div", { className: "afw-comment-item" }, [
       editor.field,
       node("div", { className: "afw-actions" }, [
@@ -611,7 +635,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
         node("div", { className: "afw-comment-text", text: comment }),
         node("div", { className: "afw-comment-actions" }, [
           iconButton("Edit", editIcon(), () => {
-            editingComment = { elementIndex, commentIndex };
+            editingComment = { elementIndex, commentIndex, text: comment };
             addingCommentIndex = null;
             render();
           }, "afw-button ghost afw-icon-button"),
@@ -619,8 +643,8 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
         ]),
       ]);
     }
-    const editor = textarea(`feedback-comment-${elementIndex}-${commentIndex}`, `Comment ${commentIndex + 1}`, "", false);
-    editor.control.value = comment;
+    const draft = editingComment!;
+    const editor = editorField(`feedback-comment-${elementIndex}-${commentIndex}`, `Comment ${commentIndex + 1}`, "", draft.text, (value) => { draft.text = value; });
     const body = node("div", { className: "afw-comment-item" }, [
       editor.field,
       node("div", { className: "afw-actions" }, [
@@ -643,12 +667,12 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
 
   function screenshotNoteRow(state: ScreenshotState, note: string, index: number) {
     const editing = screenshotNoteEditor?.screenshotId === state.id && screenshotNoteEditor.noteIndex === index;
-    if (editing) return screenshotNoteForm(state, index, note);
+    if (editing) return screenshotNoteForm(state, index);
     return node("div", { className: "afw-comment-row" }, [
       node("div", { className: "afw-comment-text", text: note }),
       node("div", { className: "afw-comment-actions" }, [
         iconButton("Edit", editIcon(), () => {
-          screenshotNoteEditor = { screenshotId: state.id, noteIndex: index };
+          screenshotNoteEditor = { screenshotId: state.id, noteIndex: index, text: note };
           render();
         }, "afw-button ghost afw-icon-button"),
         iconButton("Remove", trashIcon(), () => removeScreenshotNoteWithUndo(state, index), "afw-button ghost afw-icon-button"),
@@ -656,9 +680,9 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     ]);
   }
 
-  function screenshotNoteForm(state: ScreenshotState, noteIndex: number | null = null, value = "") {
-    const editor = textarea(`feedback-screenshot-note-${state.id}`, noteIndex === null ? "New screenshot note" : `Screenshot note ${noteIndex + 1}`, "Add context for this screenshot", false);
-    editor.control.value = value;
+  function screenshotNoteForm(state: ScreenshotState, noteIndex: number | null = null) {
+    const draft = screenshotNoteEditor!;
+    const editor = editorField(`feedback-screenshot-note-${state.id}-${noteIndex ?? "new"}`, noteIndex === null ? "New screenshot note" : `Screenshot note ${noteIndex + 1}`, "Add context for this screenshot", draft.text, (value) => { draft.text = value; });
     return node("div", { className: "afw-comment-item" }, [
       editor.field,
       node("div", { className: "afw-actions" }, [
@@ -728,6 +752,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
         const selectedPage = pageContext();
         selectedElement = elementComments.some((item) => samePage(item.page, selectedPage) && sameElement(item.element, metadata)) ? null : metadata;
         selectedElementPage = selectedElement ? selectedPage : null;
+        selectedElementText = "";
         if (selectedElement) expandedItem = null;
         selecting = false;
         open = true;
@@ -776,23 +801,30 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   }
 
   async function captureScreenshot(captureMode: "full" | "selection") {
+    const operation = beginScreenshotOperation();
+    if (!operation) return;
     const capturedPage = pageContext();
     showScreenshotChoices = false;
     screenshotError = null;
     root.style.display = "none";
     try {
       await waitForVisualUpdate();
-      const baseCapture = config.screenshotProvider ? await config.screenshotProvider() : await captureScreenStill(screenshotCaptureOwner, teardownController.signal);
+      if (operation.signal.aborted) return;
+      const baseCapture = config.screenshotProvider ? await config.screenshotProvider() : await captureScreenStill(screenshotCaptureOwner, operation.signal);
+      if (operation.signal.aborted) return;
       let selectionRect: ViewportSelectionRect | undefined;
       if (captureMode === "selection") {
-        selectionRect = await selectScreenshotArea(baseCapture, teardownController.signal) ?? undefined;
-        if (!selectionRect) return;
+        selectionRect = await selectScreenshotArea(baseCapture, operation.signal) ?? undefined;
+        if (!selectionRect || operation.signal.aborted) return;
       }
       const capture = selectionRect ? await cropScreenshotCapture(baseCapture, selectionRect) : baseCapture;
+      if (operation.signal.aborted) return;
       const dataUrl = await blobToDataUrl(capture.blob);
-      const annotations = await annotateCaptureOnPage(capture, [], teardownController.signal);
-      if (!annotations) return;
+      if (operation.signal.aborted) return;
+      const annotations = await annotateCaptureOnPage(capture, [], operation.signal);
+      if (!annotations || operation.signal.aborted) return;
       const annotatedBlob = annotations.length > 0 ? await composeScreenshotBlob(capture, annotations) : capture.blob;
+      if (operation.signal.aborted) return;
       const nextState: ScreenshotState = {
         id: `screenshot-${Date.now()}-${Math.random().toString(36).slice(2)}`,
         blob: annotatedBlob,
@@ -815,14 +847,11 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
       expandedItem = { kind: "screenshot", id: nextState.id };
       persistDraft();
     } catch (error) {
-      if (!teardownController.signal.aborted) {
+      if (!operation.signal.aborted) {
         screenshotError = error instanceof Error ? error.message : "Screenshot capture failed. Try sharing the screen again.";
       }
     } finally {
-      root.style.display = "";
-      if (unmounted) return;
-      open = true;
-      render();
+      finishScreenshotOperation(operation);
     }
   }
 
@@ -836,27 +865,53 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   }
 
   async function editScreenshot(state: ScreenshotState) {
+    const operation = beginScreenshotOperation();
+    if (!operation) return;
     root.style.display = "none";
     try {
-      const annotations = await annotateCaptureOnPage({ blob: state.originalBlob, width: state.width, height: state.height, contentType: state.contentType }, state.annotations, teardownController.signal);
-      if (!annotations) return;
+      const annotations = await annotateCaptureOnPage({ blob: state.originalBlob, width: state.width, height: state.height, contentType: state.contentType }, state.annotations, operation.signal);
+      if (!annotations || operation.signal.aborted) return;
       if (sameAnnotations(annotations, state.annotations)) return;
-      await updateScreenshotAnnotations(state.id, annotations);
+      await updateScreenshotAnnotations(state.id, annotations, operation.signal);
+    } catch (error) {
+      if (!operation.signal.aborted) screenshotError = error instanceof Error ? error.message : "Screenshot editing failed. Try again.";
     } finally {
-      root.style.display = "";
-      open = true;
-      render();
+      finishScreenshotOperation(operation);
     }
+  }
+
+  // Only one screenshot interaction owns the hidden panel at a time. Abort also
+  // invalidates uncancellable provider/composition promises before they commit.
+  function beginScreenshotOperation() {
+    if (unmounted || screenshotOperation) return null;
+    screenshotOperation = new AbortController();
+    return screenshotOperation;
+  }
+
+  function finishScreenshotOperation(operation: AbortController) {
+    if (screenshotOperation !== operation) return;
+    screenshotOperation = null;
+    if (operation.signal.aborted || unmounted) return;
+    root.style.display = "";
+    open = true;
+    render();
+  }
+
+  function cancelScreenshotOperation() {
+    screenshotOperation?.abort();
+    screenshotOperation = null;
+    root.style.display = "";
   }
 
   function sameAnnotations(left: ScreenshotAnnotation[], right: ScreenshotAnnotation[]) {
     return JSON.stringify(left) === JSON.stringify(right);
   }
 
-  async function updateScreenshotAnnotations(id: string, annotations: ScreenshotAnnotation[]) {
+  async function updateScreenshotAnnotations(id: string, annotations: ScreenshotAnnotation[], signal: AbortSignal) {
     const state = screenshotStates.find((item) => item.id === id);
     if (!state) return;
     const blob = await composeScreenshotBlob({ blob: state.originalBlob, width: state.width, height: state.height }, annotations);
+    if (signal.aborted || !screenshotStates.includes(state)) return;
     URL.revokeObjectURL(state.url);
     screenshotStates = screenshotStates.map((item) => item.id === id ? { ...item, blob, url: URL.createObjectURL(blob), contentType: blob.type || "image/png", annotations } : item);
     commitFeedback();
@@ -902,6 +957,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     clearingFeedback = true;
     try {
       await persistence.clear(() => {
+        cancelScreenshotOperation();
         finalizePendingUndo();
         recordingStates.forEach(revokeRecording);
         releaseAllRecordingMedia();
@@ -915,6 +971,11 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
         footerMenuOpen = false;
         selectedElement = null;
         selectedElementPage = null;
+        selectedElementText = "";
+        additionalCommentText = "";
+        addingCommentIndex = null;
+        editingComment = null;
+        screenshotNoteEditor = null;
         lastExportSnapshot = null;
         clearConfirmation = false;
         render();
@@ -930,8 +991,8 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     unmount() {
       if (unmounted) return;
       unmounted = true;
+      cancelScreenshotOperation();
       persistence.dispose();
-      teardownController.abort();
       stopPicker?.();
       recordingSession?.discard();
       releaseSharedScreenCapture(screenshotCaptureOwner);

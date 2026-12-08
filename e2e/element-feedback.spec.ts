@@ -1,6 +1,28 @@
 import { expect, test } from "@playwright/test";
 import { commentOnElement, exportZip, openDemo, openPanel, panel, uniqueSession } from "./support";
 
+test("keeps unfinished element text through screenshot choices and panel reopening", async ({ page }, testInfo) => {
+  await openDemo(page, "/orders", uniqueSession(testInfo));
+  await openPanel(page);
+  await panel(page).getByRole("button", { name: "Add element", exact: true }).click();
+  await page.getByRole("button", { name: "Add Everyday Tote to bag" }).click();
+  const editor = panel(page).getByRole("textbox");
+  await editor.fill("Unsaved feedback must survive unrelated actions");
+  await panel(page).getByRole("button", { name: "Add screenshot", exact: true }).click();
+  await expect(editor).toHaveValue("Unsaved feedback must survive unrelated actions");
+  await page.getByRole("button", { name: "Close Feetbag" }).click();
+  await openPanel(page);
+  await expect(editor).toHaveValue("Unsaved feedback must survive unrelated actions");
+  await panel(page).getByRole("button", { name: "Add comment", exact: true }).click();
+  await panel(page).getByRole("button", { name: "Edit", exact: true }).click();
+  await editor.fill("Unfinished revision");
+  await panel(page).getByRole("button", { name: "Add screenshot", exact: true }).click();
+  await expect(editor).toHaveValue("Unfinished revision");
+  await panel(page).getByRole("button", { name: "Save", exact: true }).click();
+  const zip = await exportZip(page, "Export 1 item");
+  expect(zip.json().elementComments[0].comments).toEqual(["Unfinished revision"]);
+});
+
 test("opens and closes the widget without touching the host page", async ({ page }, testInfo) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
