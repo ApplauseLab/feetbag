@@ -38,8 +38,8 @@ import {
   shieldWidgetEvents,
   showFullTextWhenTruncated,
   textarea,
-  waitForVisualUpdate,
 } from "./dom";
+import { waitForVisualUpdate } from "./frames";
 import {
   backIcon,
   chevronIcon,

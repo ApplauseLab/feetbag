@@ -1,6 +1,6 @@
 import type { FeedbackScreenshotCapture, ViewportSelectionRect } from "../types";
 import { node } from "../widget/dom";
-import { promiseWithAbort } from "./screen-capture";
+import { promiseWithAbort } from "./abort";
 import { canvasToBlob, imageFromBlob } from "./image";
 
 export async function selectScreenshotArea(capture: FeedbackScreenshotCapture, signal?: AbortSignal): Promise<ViewportSelectionRect | null> {

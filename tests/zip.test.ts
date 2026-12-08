@@ -18,6 +18,9 @@ describe("createZip", () => {
     for (const [index, entry] of entries.entries()) {
       const expected = new TextEncoder().encode(files[index]!.text);
       expect(entry.method).toBe(0);
+      expect(entry.localMethod).toBe(0);
+      expect(entry.compressedSize).toBe(entry.size);
+      expect(entry.localSizes).toEqual([entry.size, entry.size]);
       expect(entry.localPath).toBe(entry.path);
       expect(new TextDecoder().decode(entry.data)).toBe(files[index]!.text);
       expect(entry.size).toBe(expected.byteLength);
@@ -41,6 +44,7 @@ async function readCentralDirectory(zip: Blob) {
   const end = data.byteLength - 22;
   expect(view.getUint32(end, true)).toBe(0x06054b50);
   const count = view.getUint16(end + 10, true);
+  expect(view.getUint16(end + 8, true)).toBe(count);
   const centralSize = view.getUint32(end + 12, true);
   let offset = view.getUint32(end + 16, true);
   expect(offset + centralSize).toBe(end);
@@ -58,6 +62,9 @@ async function readCentralDirectory(zip: Blob) {
       path: decoder.decode(data.subarray(offset + 46, offset + 46 + nameLength)),
       localPath: decoder.decode(data.subarray(local + 30, local + 30 + localNameLength)),
       method: view.getUint16(offset + 10, true),
+      localMethod: view.getUint16(local + 8, true),
+      compressedSize: view.getUint32(offset + 20, true),
+      localSizes: [view.getUint32(local + 18, true), view.getUint32(local + 22, true)],
       crc: view.getUint32(offset + 16, true),
       localCrc: view.getUint32(local + 14, true),
       size,

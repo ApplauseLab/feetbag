@@ -2,17 +2,8 @@ import { observePageNavigation } from "../page-navigation";
 import type { ScreenshotAnnotation } from "../types";
 import { pageContext, samePage } from "../page-context";
 import type { ScreenshotState } from "../draft/items";
-import {
-  cancelRecordingFrame,
-  clamp,
-  formatDuration,
-  iconButton,
-  iconTextButton,
-  isEditableEventTarget,
-  node,
-  requestRecordingFrame,
-  shieldWidgetEvents,
-} from "../widget/dom";
+import { clamp, formatDuration, iconButton, iconTextButton, isEditableEventTarget, node, shieldWidgetEvents } from "../widget/dom";
+import { cancelRecordingFrame, requestRecordingFrame } from "../widget/frames";
 import {
   arrowIcon,
   circleIcon,

@@ -3678,9 +3678,14 @@ describe("mountFeedbackWidget", () => {
   });
 
   it("contains no native prompt or confirmation path", async () => {
-    const source = await Bun.file(new URL("../src/index.ts", import.meta.url)).text();
-    expect(source).not.toContain("window.prompt");
-    expect(source).not.toContain("window.confirm");
+    const sourceDirectory = new URL("../src/", import.meta.url).pathname;
+    const files = [...new Bun.Glob("**/*.ts").scanSync(sourceDirectory)];
+    expect(files).toContain("widget/mount.ts");
+    for (const file of files) {
+      const source = await Bun.file(`${sourceDirectory}${file}`).text();
+      expect(source).not.toContain("window.prompt");
+      expect(source).not.toContain("window.confirm");
+    }
   });
 });
 

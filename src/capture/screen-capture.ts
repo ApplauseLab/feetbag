@@ -1,5 +1,6 @@
 import type { FeedbackScreenshotCapture } from "../types";
 import { hasLiveVideoTrack, tracksByKind, type FeedbackDisplayMediaOptions } from "./streams";
+import { promiseWithAbort, throwIfAborted } from "./abort";
 import { canvasToBlob } from "./image";
 
 const SCREENSHOT_CAPTURE_OPTIONS: FeedbackDisplayMediaOptions = {
@@ -100,10 +101,6 @@ async function waitForFreshVideoFrames(video: HTMLVideoElement, signal?: AbortSi
   }
 }
 
-function throwIfAborted(signal?: AbortSignal) {
-  if (signal?.aborted) throw signal.reason ?? new DOMException("Screenshot capture was cancelled", "AbortError");
-}
-
 async function acquireSharedScreenCapture(owner: object, signal?: AbortSignal) {
   if (!navigator.mediaDevices?.getDisplayMedia) throw new Error("Screen capture is not supported by this browser");
   throwIfAborted(signal);
@@ -133,26 +130,6 @@ async function acquireSharedScreenCapture(owner: object, signal?: AbortSignal) {
   }
   const acquisition = sharedScreenCaptureStream ? Promise.resolve(sharedScreenCaptureStream) : pendingScreenCapture!;
   return await promiseWithAbort(acquisition, signal);
-}
-
-export function promiseWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
-  if (!signal) return promise;
-  throwIfAborted(signal);
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => {
-      cleanup();
-      reject(signal.reason ?? new DOMException("Screenshot capture was cancelled", "AbortError"));
-    };
-    const cleanup = () => signal.removeEventListener("abort", onAbort);
-    signal.addEventListener("abort", onAbort, { once: true });
-    promise.then((value) => {
-      cleanup();
-      resolve(value);
-    }, (error) => {
-      cleanup();
-      reject(error);
-    });
-  });
 }
 
 export function releaseSharedScreenCapture(owner: object) {

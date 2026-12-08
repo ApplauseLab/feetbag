@@ -201,12 +201,14 @@ Browsers do not allow silent screenshots or recordings from arbitrary pages. Vis
 
 `src/index.ts` is the pinned-runtime entry and only re-exports the public types and `mountFeedbackWidget`; `src/loader.ts` is the live loader.
 
-- `src/widget/` - the mounted panel (`mount.ts`), its styles, themes, DOM helpers, and icons.
-- `src/capture/` - screen capture, area selection, the element picker, and image helpers.
-- `src/annotation/` - annotation geometry and rendering, the screenshot editor, and the recording overlay.
+- `src/types.ts` - the public config and payload types.
+- `src/widget/` - the mounted panel (`mount.ts`, which still owns the recording session lifecycle), its styles, themes, logo, DOM helpers, and icons.
+- `src/capture/` - screen capture, area selection, the element picker, and stream and image helpers.
+- `src/annotation/` - annotation geometry and rendering, the inline text editor, the screenshot editor, and the recording overlay.
 - `src/recording/` - recording audio mixing and format selection.
 - `src/draft/` and `src/draft-store.ts` - feedback items and their IndexedDB persistence.
 - `src/export/` - the ZIP writer.
+- `src/page-context.ts` and `src/page-navigation.ts` - page metadata and same-document navigation.
 
 ## Planning
 
