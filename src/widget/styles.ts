@@ -62,6 +62,7 @@ export const styles = `
 .afw-footer{margin:0 -14px;padding:12px 14px 14px;border-top:1px solid var(--afw-hairline);background:rgba(246,246,248,.72);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
 .afw-export,.afw-page-annotation-save{border:0;background:var(--afw-accent-fill);color:var(--afw-on-accent);font-weight:600;box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 0 0 .5px var(--afw-accent-edge),0 1px 3px rgba(var(--afw-shadow-rgb),.35)}
 .afw-export{min-height:36px}
+.afw-page-annotation-toolbar .afw-page-annotation-save{display:inline-flex;align-items:center;justify-content:center;padding:8px 12px}
 .afw-export:hover,.afw-page-annotation-save:hover{background:var(--afw-accent-fill);filter:brightness(1.06)}.afw-export:active,.afw-page-annotation-save:active{filter:brightness(.94)}
 .afw-export:focus-visible,.afw-page-annotation-save:focus-visible{box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 0 0 .5px var(--afw-accent-edge),var(--afw-focus)}
 .afw-menu{border-radius:10px;background:rgba(250,250,252,.92);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);box-shadow:0 0 0 .5px rgba(0,0,0,.18),0 12px 32px rgba(var(--afw-shadow-rgb),.2)}
