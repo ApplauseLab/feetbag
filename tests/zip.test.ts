@@ -35,6 +35,23 @@ describe("createZip", () => {
     expect(zip.size).toBe(22);
     expect(await readCentralDirectory(zip)).toEqual([]);
   });
+
+  it("preserves shared binary Blob slices and checksums across repeated exports", async () => {
+    const bytes = Uint8Array.from({ length: 131_079 }, (_, index) => (index * 31 + 17) & 255);
+    const original = new Blob([bytes]);
+    const slice = original.slice(7, 65_543);
+    const expected = bytes.slice(7, 65_543);
+    bytes.fill(0); // A Blob owns immutable bytes, independent of the source buffer.
+    const files = [{ path: "first.bin", blob: slice }, { path: "second.bin", blob: slice }];
+    const [first, second] = await Promise.all([createZip(files), createZip(files)]);
+    expect(await first.arrayBuffer()).toEqual(await second.arrayBuffer());
+    for (const entry of await readCentralDirectory(first)) {
+      expect(entry.data).toEqual(expected);
+      expect(entry.crc).toBe(crc32(expected));
+      expect(entry.localCrc).toBe(entry.crc);
+      expect(entry.size).toBe(expected.length);
+    }
+  });
 });
 
 async function readCentralDirectory(zip: Blob) {

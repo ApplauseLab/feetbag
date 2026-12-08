@@ -367,7 +367,7 @@ type Harness = ReturnType<typeof mount>;
 
 /** A 400×300 image shown at half size, edited the way the screenshot editor does. */
 function imageEditor(options: Pick<AnnotationCanvasOptions, "tool" | "annotations">) {
-  return mount(options, { manipulation: "any-tool", afterGesture: "select-result" }, (canvas, parent) => ({
+  return mount(options, { manipulation: "any-tool", afterGesture: "select-result" }, (parent) => ({
     point: (event) => ({ x: event.clientX * 2, y: event.clientY * 2 }),
     hitScale: () => ({ x: 0.5, y: 0.5 }),
     projection: () => ({ scaleX: 0.5, scaleY: 0.5, offsetX: 0, offsetY: 0, handleScaleX: 1, handleScaleY: 1 }),
@@ -379,7 +379,7 @@ function imageEditor(options: Pick<AnnotationCanvasOptions, "tool" | "annotation
 /** A viewport-sized canvas over a scrollable page, edited the way the recording overlay does. */
 function pageOverlay(options: Pick<AnnotationCanvasOptions, "tool" | "annotations">) {
   const scroll = { x: 0, y: 0 };
-  const harness = mount(options, { manipulation: "select-tool", afterGesture: "keep-tool" }, (canvas, parent) => ({
+  const harness = mount(options, { manipulation: "select-tool", afterGesture: "keep-tool" }, (parent) => ({
     point: (event) => ({ x: event.clientX + scroll.x, y: event.clientY + scroll.y }),
     hitScale: () => ({ x: 1, y: 1 }),
     projection: () => ({ scaleX: 1, scaleY: 1, offsetX: -scroll.x, offsetY: -scroll.y, handleScaleX: 1, handleScaleY: 1 }),
@@ -392,7 +392,7 @@ function pageOverlay(options: Pick<AnnotationCanvasOptions, "tool" | "annotation
 function mount(
   options: Pick<AnnotationCanvasOptions, "tool" | "annotations">,
   policy: Pick<AnnotationCanvasOptions, "manipulation" | "afterGesture">,
-  view: (canvas: HTMLCanvasElement, parent: HTMLElement) => AnnotationCanvasOptions["view"],
+  view: (parent: HTMLElement) => AnnotationCanvasOptions["view"],
 ) {
   const parent = document.createElement("div");
   const canvas = document.createElement("canvas");
@@ -405,7 +405,7 @@ function mount(
     ...options,
     ...policy,
     canvas,
-    view: view(canvas, parent),
+    view: view(parent),
     onToolChange: (tool) => void toolChanges.push(tool),
   });
   return { canvas, parent, annotations, toolChanges };

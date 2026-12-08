@@ -5,7 +5,7 @@ export interface ZipFileEntry {
 
 export async function createZip(files: ZipFileEntry[]) {
   const encoder = new TextEncoder();
-  const localParts: ArrayBuffer[] = [];
+  const localParts: BlobPart[] = [];
   const centralParts: ArrayBuffer[] = [];
   let offset = 0;
 
@@ -14,7 +14,9 @@ export async function createZip(files: ZipFileEntry[]) {
     const data = new Uint8Array(await file.blob.arrayBuffer());
     const crc = crc32(data);
     const localHeader = zipLocalHeader(name, crc, data.byteLength);
-    localParts.push(localHeader, data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
+    // CRC needs a temporary byte view, but the archive can retain the immutable
+    // source Blob instead of keeping a second full-size ArrayBuffer per entry.
+    localParts.push(localHeader, file.blob);
     centralParts.push(zipCentralHeader(name, crc, data.byteLength, offset));
     offset += localHeader.byteLength + data.byteLength;
   }
@@ -82,7 +84,7 @@ function zipEndRecord(fileCount: number, centralSize: number, centralOffset: num
 
 function crc32(data: Uint8Array) {
   let crc = 0xffffffff;
-  for (const byte of data) crc = crc32Table[(crc ^ byte) & 0xff]! ^ (crc >>> 8);
+  for (let index = 0; index < data.length; index++) crc = crc32Table[(crc ^ data[index]!) & 0xff]! ^ (crc >>> 8);
   return (crc ^ 0xffffffff) >>> 0;
 }
 

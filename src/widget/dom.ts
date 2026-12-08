@@ -7,32 +7,11 @@ export function formatDuration(durationMs: number) {
   return `${minutes}:${seconds.toString().padStart(2, "0")}`;
 }
 
-function input(id: string, label: string, placeholder: string, required: boolean) {
-  const control = document.createElement("input");
-  control.id = id;
-  control.placeholder = placeholder;
-  control.required = required;
-  return { control, field: field(id, label, control) };
-}
-
 export function textarea(id: string, label: string, placeholder: string, required: boolean) {
   const control = document.createElement("textarea");
   control.id = id;
   control.placeholder = placeholder;
   control.required = required;
-  return { control, field: field(id, label, control) };
-}
-
-function select(id: string, label: string, options: string[], value: string) {
-  const control = document.createElement("select");
-  control.id = id;
-  for (const optionValue of options) {
-    const option = document.createElement("option");
-    option.value = optionValue;
-    option.textContent = optionValue.replaceAll("_", " ");
-    control.append(option);
-  }
-  control.value = value;
   return { control, field: field(id, label, control) };
 }
 

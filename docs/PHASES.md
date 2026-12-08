@@ -2,6 +2,10 @@
 
 This planning file belongs to `@applauselab/feetbag` and should move with the package.
 
+Source status reconciled 2026-12-08. These are product phases, not deployment
+versions. See [Handover](HANDOVER.md) for release evidence and
+[Architecture](ARCHITECTURE.md) for the current modular implementation.
+
 ## Product Direction
 
 The initial widget is a local-only, reusable feedback capture app. It does not
@@ -23,7 +27,7 @@ artifact files.
 
 ## Phase FW0 - Embedded Prototype
 
-Status: Complete.
+Status: Complete (historical prototype; the host-specific wrapper is not maintained in this repository).
 
 Goal: Prove a minimal local feedback widget inside the host app.
 
@@ -45,7 +49,7 @@ one ZIP export containing all local artifacts.
 
 ### W1: ZIP Export Contract
 
-Status: Implemented in current package slice.
+Status: Implemented in committed source; covered by export and browser tests.
 
 Scope:
 
@@ -67,7 +71,7 @@ Acceptance:
 
 ### W2: Multiple Recordings
 
-Status: Implemented in current package slice.
+Status: Implemented in committed source; covered by recording and browser tests.
 
 Scope:
 
@@ -163,18 +167,21 @@ Scope:
 - Keep CSS self-contained via injected styles.
 - Add README examples for Vite, React, Next, and plain script usage.
 
-Current release state:
+Current source state:
 
-- `@applauselab/feetbag@0.1.0` is published to GitHub Packages.
-- The live AWS staging channel and durable Lambda proxy are operational.
-- The root live loader and pinned `./runtime` export are implemented.
-- Source/package/runtime traceability must be restored before the next runtime
-  release because `0.1.0` was published from an uncommitted worktree.
-- See `docs/HANDOVER.md` and `docs/adr/0001-live-loader-and-pinned-runtime.md`.
+- The root live loader and pinned `./runtime` export are implemented. The source
+  package declares version `0.1.0`; inspect registry/consumer metadata for installed artifacts.
+- Tested runtime publication uses immutable source-SHA keys and ordered channel
+  promotion. The historical uncommitted-worktree release note is not current source status.
+- Package, hosted runtime, and proxy versions remain separate. Verify actual
+  deployment evidence using [Handover](HANDOVER.md) and [Hosted Runtime](HOSTED-RUNTIME.md).
+- Public/open-source preparation and package publication are separate follow-up work.
 
 ## Phase FW3 - Reliable Recording Audio
 
-Status: Workstreams A and B implemented locally; automated Workstream C complete, browser/release gates pending.
+Status: Implementation committed; automated recording/session/widget and real
+Chromium fake-media coverage are present. Physical-device audibility remains an
+environment-specific acceptance check, not a claim established by CI.
 
 Goal: Reliably capture microphone narration and browser-provided display audio
 in exported recordings, with deterministic mixing, visible source status,
@@ -191,14 +198,16 @@ Scope:
 - Add permission copy, timer, source indicators, and actionable errors.
 - Verify audible mixed output in a real Chromium browser before deployment.
 
-Local implementation and automated verification:
+Implementation and verification scope:
 
 - Recording sessions own dedicated display/microphone capture, mixed output, recorder data, and one idempotent cleanup path. The recorder uses the display video track directly because live annotations are not burned in.
 - Web Audio combines available display and microphone sources into exactly one recorder audio track; gain mute and explicit single-source/video-only fallbacks are covered.
 - Permission copy, startup guard, elapsed timer, source status, actionable failures, MIME-derived artifact identity, and additive schema-v1 audio metadata are implemented.
 - Browser-like tests cover source combinations, suspended-context resume/fallback, permission denial, gain mute, authoritative format identity, deferred cleanup exits, external display end during startup and recording, blocked restart while finalizing, recorder/startup errors, empty output, unmount, compatibility metadata, and combined comments/screenshot/multiple-recording ZIP export.
 - Local Chrome recorded known generated display and microphone tones through the real mixer and `MediaRecorder`; `ffprobe` confirmed VP9 video and a 48 kHz stereo Opus track in the exported WebM.
-- `bun run test`, `bun run typecheck`, `bun run build`, and `git diff --check` pass locally. Physical microphone/share-dialog audibility, committed provenance, deployment, and staging acceptance are not represented by this status.
+- Use `bun run test`, `bun run typecheck`, `bun run build`, and `bun run test:e2e`
+  for current verification. Record the actual outputs with the change; static
+  phase labels do not establish physical-device audibility or deployed-version acceptance.
 
 Acceptance:
 
@@ -209,8 +218,8 @@ Acceptance:
 
 ## Verification
 
-- `bun test`
+- `bun run test` (includes the required browser-like setup and publication/proxy tests)
 - `bun run typecheck`
 - `bun run build`
-- `bun run demo`, followed by a real-browser manifest, runtime, trigger, and
-  dialog smoke test.
+- `bun run test:e2e`, then targeted real-browser checks as needed. For long-lived
+  demo work use the tmux workflow and `?runtime=local` described in [Handover](HANDOVER.md).
