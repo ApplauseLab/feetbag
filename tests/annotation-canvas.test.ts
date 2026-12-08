@@ -155,6 +155,39 @@ describe("annotation canvas", () => {
       expect(editor.annotations.annotations()).toEqual([rectangle]);
     });
 
+    it("opens only text annotations for editing on double click", () => {
+      const editor = imageEditor({ tool: "select", annotations: [rectangle] });
+
+      editor.canvas.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: 60, clientY: 60 }));
+
+      expect(editor.parent.querySelector("textarea")).toBeNull();
+    });
+
+    it("keeps the chosen tool when a selection is deleted outside a gesture", () => {
+      const editor = imageEditor({ tool: "select", annotations: [rectangle] });
+      click(editor.canvas, { x: 60, y: 60 });
+      editor.annotations.setTool("draw");
+
+      expect(editor.annotations.deleteSelected()).toBe(true);
+
+      expect(editor.annotations.tool()).toBe("draw");
+    });
+
+    it("draws a pressed annotation unchanged until the pointer moves", () => {
+      const stroke: ScreenshotAnnotation = { id: "stroke", kind: "draw", points: [{ x: 100, y: 100 }, { x: 104, y: 200 }] };
+      const editor = imageEditor({ tool: "select", annotations: [stroke] });
+      const lines = recordLines(editor.canvas);
+      click(editor.canvas, { x: 50, y: 75 });
+
+      lines.length = 0;
+      pointer(editor.canvas, "pointerdown", { x: 52, y: 100 });
+      expect(lines).toEqual([[50, 50], [52, 100]]);
+
+      lines.length = 0;
+      pointer(editor.canvas, "pointermove", { x: 60, y: 110 });
+      expect(lines).not.toEqual([[50, 50], [52, 100]]);
+    });
+
     it("adds typed text where the canvas was clicked", () => {
       const editor = imageEditor({ tool: "text" });
       click(editor.canvas, { x: 50, y: 40 });
@@ -395,4 +428,17 @@ function click(canvas: HTMLCanvasElement, at: { x: number; y: number }) {
 
 function pointer(canvas: HTMLCanvasElement, type: string, point: { x: number; y: number }) {
   canvas.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: point.x, clientY: point.y, pointerId: 3, isPrimary: true, button: 0 }));
+}
+
+/** Records where the freehand strokes of each redraw go, in canvas pixels. */
+function recordLines(canvas: HTMLCanvasElement) {
+  const lines: Array<[number, number]> = [];
+  const context = new Proxy({}, {
+    get: (_target, property) => property === "moveTo" || property === "lineTo"
+      ? (x: number, y: number) => void lines.push([x, y])
+      : () => undefined,
+    set: () => true,
+  });
+  canvas.getContext = (() => context) as unknown as HTMLCanvasElement["getContext"];
+  return lines;
 }
