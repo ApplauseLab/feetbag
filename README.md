@@ -206,8 +206,8 @@ Browsers do not allow silent screenshots or recordings from arbitrary pages. Vis
 - `src/capture/` - screen capture, area selection, the element picker, and stream and image helpers.
 - `src/annotation/` - the annotation canvas (`canvas.ts`: tools, gestures, selection, undo, and text editing) with its geometry, rendering, and inline text editor; the screenshot editor and the recording overlay are the two views built on it.
 - `src/recording/` - the recording session (`session.ts`: share prompt, recorder lifecycle, on-page controls, cleanup) with its audio mixing and format selection.
-- `src/draft/` and `src/draft-store.ts` - feedback items and their IndexedDB persistence.
-- `src/export/` - the ZIP writer.
+- `src/draft/` and `src/draft-store.ts` - feedback items, hydration/save ordering and conflict handling, and IndexedDB storage.
+- `src/export/` - report/attachment snapshots (`package.ts`) and the ZIP writer. Filenames are assigned once for both metadata and attachments.
 - `src/page-context.ts` and `src/page-navigation.ts` - page metadata and same-document navigation.
 
 ## Planning

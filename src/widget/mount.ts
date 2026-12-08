@@ -1,10 +1,9 @@
 import { feetbagLogo } from "./logo";
 import { resolveTheme, themeCss } from "./theme";
-import { FeedbackDraftConflictError, openFeedbackDraft, type FeedbackDraftStore } from "../draft-store";
+import { createDraftPersistence } from "../draft/persistence";
 import type {
   FeedbackElementComment,
   FeedbackPageContext,
-  FeedbackReportPayload,
   FeedbackSelectedElement,
   FeedbackWidgetConfig,
   MountedFeedbackWidget,
@@ -63,7 +62,8 @@ import { blobToDataUrl } from "../capture/image";
 import { composeScreenshotBlob } from "../annotation/render";
 import { annotateCaptureOnPage } from "../annotation/screenshot-editor";
 import { recordingSupported, startRecordingSession, type RecordingSession } from "../recording/session";
-import { createZip, type ZipFileEntry } from "../export/zip";
+import { createZip } from "../export/zip";
+import { createFeedbackExport, type FeedbackExportSnapshot } from "../export/package";
 
 type ExpandedItem =
   | { readonly kind: "screenshot" | "recording"; readonly id: string }
@@ -80,11 +80,6 @@ const undoWindowMs = 6000;
 
 function expandedItemKey(item: ExpandedItem) {
   return item.kind === "element" ? `element:${item.index}` : `${item.kind}:${item.id}`;
-}
-
-interface FeedbackExportSnapshot {
-  readonly payload: FeedbackReportPayload;
-  readonly files: ZipFileEntry[];
 }
 
 export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedbackWidget {
@@ -126,11 +121,6 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   let screenshotNoteEditor: { readonly screenshotId: string; readonly noteIndex: number | null } | null = null;
   let showScreenshotChoices = false;
   let clearConfirmation = false;
-  let draftHydrating = true;
-  let draftChangedDuringHydration = false;
-  let persistenceError: string | null = null;
-  let draftStore: FeedbackDraftStore<FeedbackDraft> | null = null;
-  let draftReady: Promise<void> | null = null;
   let panelOpenRendered = false;
   const teardownController = new AbortController();
   const screenshotCaptureOwner = {};
@@ -146,6 +136,24 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   shieldWidgetEvents(root);
   showFullTextWhenTruncated(root);
   document.body.appendChild(root);
+
+  const persistence = createDraftPersistence({
+    identity: { origin: window.location.origin, projectKey: resolved.projectKey, environment: resolved.environment, reviewSessionId: resolved.reviewSessionId },
+    snapshot: draftSnapshot,
+    onChange: render,
+    onHydrate: (draft, reviewSessionId) => {
+      resolved.reviewSessionId = reviewSessionId;
+      if (!draft) return;
+      elementComments = draft.elementComments;
+      recordingStates = draft.recordings.map((state) => ({ ...state, url: URL.createObjectURL(state.blob) }));
+      screenshotStates = draft.screenshots.map((state) => ({
+        ...state, url: URL.createObjectURL(state.blob), originalUrl: URL.createObjectURL(state.originalBlob), dataUrl: "",
+      }));
+      activeRecordingId = draft.activeRecordingId;
+      activeScreenshotId = draft.activeScreenshotId;
+      expandedItem = null;
+    },
+  });
 
   function render() {
     const previousPanel = root.querySelector<HTMLElement>(".afw-panel");
@@ -192,13 +200,20 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     if (showScreenshotChoices) formElement.append(screenshotChoiceBox());
     if (screenshotError) formElement.append(node("div", { className: "afw-box afw-recording-error", text: screenshotError }));
     if (recordingError) formElement.append(node("div", { className: "afw-box afw-recording-error", text: recordingError }));
-    if (persistenceError) formElement.append(node("div", { className: "afw-box afw-recording-error", text: persistenceError }));
+    if (persistence.error()) formElement.append(node("div", { className: "afw-box afw-recording-error", text: persistence.error()! }));
     formElement.append(feedbackItems(), panelFooter());
     formElement.addEventListener("submit", (event) => {
       event.preventDefault();
       footerMenuOpen = false;
-      const payload = feedbackPayload();
-      lastExportSnapshot = feedbackExportSnapshot(payload);
+      lastExportSnapshot = createFeedbackExport({
+        elementComments, screenshots: screenshotStates, recordings: recordingStates,
+        activeScreenshotId, selectedElement,
+      }, {
+        projectKey: resolved.projectKey, environment: resolved.environment,
+        reviewSessionId: resolved.reviewSessionId, release: resolved.release,
+        url: window.location.href, path: window.location.pathname || "/",
+        page: pageContext(), browser: browserMetadata(), createdAt: new Date().toISOString(),
+      });
       selectedElement = null;
       void exportFeedbackZip(lastExportSnapshot);
       render();
@@ -297,24 +312,6 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     ]);
     animateIn(box, { y: -8, scale: 0.99 });
     return box;
-  }
-
-  function feedbackTitle() {
-    if (elementComments.length > 0) return `${elementComments.length} commented element${elementComments.length === 1 ? "" : "s"}`;
-    if (screenshotStates.length > 0 && recordingStates.length > 0) return "Screenshot and recording feedback";
-    if (screenshotStates.length > 0) return "Screenshot feedback";
-    if (recordingStates.length > 0) return "Recording feedback";
-    return "Feedback";
-  }
-
-  function feedbackDescription() {
-    const totalComments = elementComments.reduce((sum, item) => sum + item.comments.length, 0);
-    const parts = [
-      totalComments > 0 ? `${totalComments} component comment${totalComments === 1 ? "" : "s"}` : null,
-      screenshotStates.length > 0 ? `${screenshotStates.length} screenshot${screenshotStates.length === 1 ? "" : "s"}${screenshotStates.some((item) => item.annotations.length > 0) ? " with annotations" : ""}` : null,
-      recordingStates.length > 0 ? `${recordingStates.length} screen recording${recordingStates.length === 1 ? "" : "s"}` : null,
-    ].filter(Boolean);
-    return parts.length > 0 ? `Captured ${parts.join(", ")}.` : "No additional feedback details were entered.";
   }
 
   function elementBox() {
@@ -838,10 +835,6 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     downloadBlob(state.blob, `feedback-screenshot-${Date.now()}.png`);
   }
 
-  function activeScreenshot() {
-    return screenshotStates.find((item) => item.id === activeScreenshotId) ?? screenshotStates[0] ?? null;
-  }
-
   async function editScreenshot(state: ScreenshotState) {
     root.style.display = "none";
     try {
@@ -860,72 +853,6 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     return JSON.stringify(left) === JSON.stringify(right);
   }
 
-  function screenshotPayload(item: ScreenshotState, index: number): NonNullable<FeedbackReportPayload["screenshot"]> {
-    return {
-      kind: "image",
-      filename: `feedback-screenshot-${index + 1}.png`,
-      originalFilename: item.annotations.length > 0 ? `feedback-screenshot-${index + 1}-original.png` : undefined,
-      contentType: item.contentType,
-      sizeBytes: item.blob.size,
-      width: item.width,
-      height: item.height,
-      captureMode: item.captureMode,
-      selectionRect: item.selectionRect,
-      annotated: item.annotations.length > 0,
-      annotationsCount: item.annotations.length,
-      annotations: item.annotations,
-      notes: item.notes,
-      page: item.page,
-    };
-  }
-
-  function recordingPayload(item: RecordingState, index: number): FeedbackReportPayload["recordings"][number] {
-    return {
-      kind: "video",
-      filename: `feedback-recording-${index + 1}.${item.extension}`,
-      contentType: item.contentType,
-      sizeBytes: item.blob.size,
-      durationMs: item.durationMs,
-      createdAt: item.createdAt,
-      audioSources: item.audioSources,
-      microphoneCaptured: item.microphoneCaptured,
-      displayAudioCaptured: item.displayAudioCaptured,
-      mimeType: item.mimeType,
-      startedPage: item.startedPage,
-      endedPage: item.endedPage,
-    };
-  }
-
-  function feedbackPayload(): FeedbackReportPayload {
-    const active = activeScreenshot();
-    const activeScreenshotIndex = active ? screenshotStates.findIndex((item) => item.id === active.id) : -1;
-    const recordings = recordingStates.map((item, index) => recordingPayload(item, index));
-    return {
-      schemaVersion: 1,
-      projectKey: resolved.projectKey,
-      environment: resolved.environment,
-      reviewSessionId: resolved.reviewSessionId,
-      release: resolved.release,
-      url: window.location.href,
-      path: window.location.pathname || "/",
-      page: pageContext(),
-      type: "bug",
-      priority: "medium",
-      title: feedbackTitle(),
-      description: feedbackDescription(),
-      expectedBehavior: undefined,
-      contact: undefined,
-      selectedElement,
-      elementComments,
-      browser: browserMetadata(),
-      recording: recordings[0] ?? null,
-      recordings,
-      screenshot: active ? screenshotPayload(active, activeScreenshotIndex) : null,
-      screenshots: screenshotStates.map((item, index) => screenshotPayload(item, index)),
-      createdAt: new Date().toISOString(),
-    };
-  }
-
   async function updateScreenshotAnnotations(id: string, annotations: ScreenshotAnnotation[]) {
     const state = screenshotStates.find((item) => item.id === id);
     if (!state) return;
@@ -940,25 +867,9 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     commitFeedback();
   }
 
-  function feedbackExportSnapshot(payload: FeedbackReportPayload): FeedbackExportSnapshot {
-    const payloadJson = JSON.stringify(payload, null, 2);
-    const files: ZipFileEntry[] = [
-      { path: "feedback.json", blob: new Blob([payloadJson], { type: "application/json" }) },
-      ...screenshotStates.flatMap((state, index) => screenshotFiles(state, index)),
-      ...recordingStates.map((state, index) => ({ path: `recordings/feedback-recording-${index + 1}.${state.extension}`, blob: state.blob })),
-    ];
-    return { payload: JSON.parse(payloadJson) as FeedbackReportPayload, files };
-  }
-
   async function exportFeedbackZip(snapshot: FeedbackExportSnapshot) {
     const zip = await createZip(snapshot.files);
     downloadBlob(zip, `feedback-${resolved.projectKey}-${resolved.reviewSessionId || "ad-hoc"}-${Date.now()}.zip`);
-  }
-
-  function screenshotFiles(state: ScreenshotState, index: number): ZipFileEntry[] {
-    const files: ZipFileEntry[] = [{ path: `screenshots/feedback-screenshot-${index + 1}.png`, blob: state.blob }];
-    if (state.annotations.length > 0) files.push({ path: `screenshots/feedback-screenshot-${index + 1}-original.png`, blob: state.originalBlob });
-    return files;
   }
 
   function hasCommittedFeedback() {
@@ -976,18 +887,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   }
 
   function persistDraft() {
-    if (draftHydrating) {
-      draftChangedDuringHydration = true;
-      return;
-    }
-    if (!draftStore) return;
-    void draftStore.save(draftSnapshot()).catch((error) => {
-      if (unmounted || persistenceError) return;
-      persistenceError = error instanceof FeedbackDraftConflictError
-        ? "This feedback draft changed in another widget or tab. Your feedback is still here; export it before reopening."
-        : "Feedback could not be saved in this browser. Keep this page open and export before leaving.";
-      render();
-    });
+    persistence.save();
   }
 
   function commitFeedback() {
@@ -996,58 +896,12 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     render();
   }
 
-  async function hydrateDraft() {
-    try {
-      const openedStore = await openFeedbackDraft<FeedbackDraft>({
-        origin: window.location.origin,
-        projectKey: resolved.projectKey,
-        environment: resolved.environment,
-        reviewSessionId: resolved.reviewSessionId,
-      });
-      const draft = await openedStore.load();
-      if (unmounted) {
-        if (draftChangedDuringHydration) await openedStore.save(draftSnapshot());
-        return;
-      }
-      draftStore = openedStore;
-      resolved.reviewSessionId = openedStore.reviewSessionId;
-      if (draft && !draftChangedDuringHydration) {
-        elementComments = draft.elementComments;
-        recordingStates = draft.recordings.map((state) => ({ ...state, url: URL.createObjectURL(state.blob) }));
-        screenshotStates = draft.screenshots.map((state) => ({
-          ...state,
-          url: URL.createObjectURL(state.blob),
-          originalUrl: URL.createObjectURL(state.originalBlob),
-          dataUrl: "",
-        }));
-        activeRecordingId = draft.activeRecordingId;
-        activeScreenshotId = draft.activeScreenshotId;
-        expandedItem = null;
-      }
-    } catch {
-      if (unmounted) return;
-      persistenceError = "Feedback storage is unavailable. Keep this page open and export before leaving.";
-    } finally {
-      if (!unmounted) {
-        draftHydrating = false;
-        if (draftChangedDuringHydration) persistDraft();
-        render();
-      }
-    }
-  }
-
   async function clearFeedback() {
-    await draftReady;
-    if (!draftStore) return;
+    await persistence.ready;
+    if (unmounted) return;
     clearingFeedback = true;
     try {
-      await draftStore.clear();
-    } catch (error) {
-      persistenceError = error instanceof FeedbackDraftConflictError
-        ? "This feedback draft changed in another widget or tab. Reopen before clearing it; your feedback is still here."
-        : "Feedback could not be cleared from browser storage.";
-      render();
-      return;
+      if (!await persistence.clear()) return;
     } finally {
       clearingFeedback = false;
     }
@@ -1070,12 +924,12 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   }
 
   render();
-  draftReady = hydrateDraft();
 
   return {
     unmount() {
       if (unmounted) return;
       unmounted = true;
+      persistence.dispose();
       teardownController.abort();
       stopPicker?.();
       recordingSession?.discard();

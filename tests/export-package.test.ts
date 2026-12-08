@@ -1,0 +1,70 @@
+import { describe, expect, it } from "bun:test";
+import { createFeedbackExport, type FeedbackExportContext, type FeedbackExportItems } from "../src/export/package";
+import type { ScreenshotState, RecordingState } from "../src/draft/items";
+
+const page = { title: "Orders", origin: "https://example.test", route: "/orders", pathname: "/orders", search: "", hash: "", referrer: "" };
+const context: FeedbackExportContext = {
+  projectKey: "test", environment: "staging", reviewSessionId: "review", release: "abc",
+  url: "https://example.test/orders", path: "/orders", page, createdAt: "2026-01-01T00:00:00.000Z",
+  browser: { userAgent: "test", language: "en", viewport: { width: 800, height: 600 }, screen: { width: 800, height: 600 }, timezone: "UTC" },
+};
+const empty: FeedbackExportItems = { screenshots: [], recordings: [], elementComments: [], selectedElement: null, activeScreenshotId: null };
+
+function screenshot(id: string, annotated = false): ScreenshotState {
+  return {
+    id, blob: new Blob([`composed-${id}`], { type: "image/png" }), originalBlob: new Blob([`original-${id}`]),
+    url: "blob:preview", originalUrl: "blob:original", dataUrl: "", width: 800, height: 600,
+    contentType: "image/png", captureMode: "full", page, notes: ["Initial note"],
+    annotations: annotated ? [{ id: "annotation", kind: "rectangle", x: 5, y: 10, width: 20, height: 30 }] : [],
+  };
+}
+
+describe("feedback export package", () => {
+  it("exports an empty report with no attachments", async () => {
+    const snapshot = createFeedbackExport(empty, context);
+    expect(snapshot.payload).toMatchObject({ title: "Feedback", description: "No additional feedback details were entered.", screenshot: null, recording: null, screenshots: [], recordings: [] });
+    expect(snapshot.files.map((file) => file.path)).toEqual(["feedback.json"]);
+    expect(JSON.parse(await snapshot.files[0]!.blob.text())).toEqual(snapshot.payload);
+  });
+
+  it("uses the same filenames in metadata and attachments, with originals only for annotated screenshots", async () => {
+    const screenshots = [screenshot("plain"), screenshot("marked", true)];
+    const recording: RecordingState = {
+      id: "recording", blob: new Blob(["video"], { type: "video/mp4" }), url: "blob:video",
+      contentType: "video/mp4", mimeType: "video/mp4", extension: "mp4", durationMs: 1200,
+      createdAt: context.createdAt, audioSources: ["microphone"], microphoneCaptured: true,
+      displayAudioCaptured: false, startedPage: page, endedPage: page,
+    };
+    const snapshot = createFeedbackExport({ ...empty, screenshots, recordings: [recording], activeScreenshotId: "marked" }, context);
+    const paths = snapshot.files.map((file) => file.path);
+    expect(paths).toEqual(["feedback.json", "screenshots/feedback-screenshot-1.png", "screenshots/feedback-screenshot-2.png", "screenshots/feedback-screenshot-2-original.png", "recordings/feedback-recording-1.mp4"]);
+    for (const shot of snapshot.payload.screenshots) {
+      expect(paths).toContain(`screenshots/${shot.filename}`);
+      if (shot.originalFilename) expect(paths).toContain(`screenshots/${shot.originalFilename}`);
+    }
+    expect(snapshot.payload.screenshot).toEqual(snapshot.payload.screenshots[1]!);
+    expect(snapshot.payload.recording).toEqual(snapshot.payload.recordings[0]!);
+    expect(snapshot.payload.title).toBe("Screenshot and recording feedback");
+    expect(snapshot.files[3]!.blob).toBe(screenshots[1]!.originalBlob);
+    expect(snapshot.files[4]!.blob).toBe(recording.blob);
+  });
+
+  it("falls back to the first screenshot if the active item is missing", () => {
+    const snapshot = createFeedbackExport({ ...empty, screenshots: [screenshot("first")], activeScreenshotId: "missing" }, context);
+    expect(snapshot.payload.screenshot?.filename).toBe("feedback-screenshot-1.png");
+  });
+
+  it("retains the exported metadata and blobs after the source draft changes", async () => {
+    const shot = screenshot("one", true);
+    const items = { ...empty, screenshots: [shot] };
+    const snapshot = createFeedbackExport(items, context);
+    shot.notes.push("Later note");
+    shot.annotations.length = 0;
+    items.screenshots.length = 0;
+    expect(snapshot.payload.screenshots[0]!.notes).toEqual(["Initial note"]);
+    expect(snapshot.payload.screenshots[0]!.annotations).toHaveLength(1);
+    expect(snapshot.files).toHaveLength(3);
+    expect(await snapshot.files[1]!.blob.text()).toBe("composed-one");
+    expect(JSON.parse(await snapshot.files[0]!.blob.text())).toEqual(snapshot.payload);
+  });
+});
