@@ -42,6 +42,10 @@ const feedbackWidget = mountFeedbackWidget({
 feedbackWidget.unmount();
 ```
 
+Setting `enabled: false` skips loading entirely. `loadTimeoutMs` (default 8000) covers manifest retrieval, runtime retrieval, and module evaluation. Unmounting cancels pending requests and prevents late mounting or load-error callbacks. Signals supplied in request options remain effective alongside the loader's own cancellation.
+
+Fetch-mode module blob URLs are released after import, failure, or cancellation. Native JavaScript module evaluation cannot itself be cancelled: a timed-out module may still execute its top-level code, but the loader will not mount it. Loader changes require updating the installed package; hosted runtime deployment alone does not update the loader.
+
 By default the loader reads:
 
 ```text
