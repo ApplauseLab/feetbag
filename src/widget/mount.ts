@@ -1,5 +1,5 @@
 import { feetbagLogo } from "./logo";
-import { resolveTheme, themeCss } from "./theme";
+import { applyTheme, resolveTheme, themeCss } from "./theme";
 import { createOwnedFeedbackDraft, type DraftRemoval } from "../draft/model";
 import type {
   FeedbackElementComment,
@@ -114,6 +114,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   document.head.appendChild(style);
 
   const root = document.createElement("div");
+  applyTheme(root, resolved.theme);
   root.className = "afw-root";
   shieldWidgetEvents(root);
   showFullTextWhenTruncated(root);
@@ -687,6 +688,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     open = false;
     render();
     stopPicker = startElementPicker({
+      theme: resolved.theme,
       ignore: (target) => root.contains(target as Node),
       onPick: (metadata) => {
         const selectedPage = pageContext();
@@ -711,6 +713,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     recordingError = null;
     showScreenshotChoices = false;
     recordingSession = startRecordingSession({
+      theme: resolved.theme,
       onChange: (session) => {
         syncRecordingSession(session);
         render();
@@ -751,12 +754,12 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
       if (operation.signal.aborted) return;
       let selectionRect: ViewportSelectionRect | undefined;
       if (captureMode === "selection") {
-        selectionRect = await selectScreenshotArea(baseCapture, operation.signal) ?? undefined;
+        selectionRect = await selectScreenshotArea(baseCapture, operation.signal, resolved.theme) ?? undefined;
         if (!selectionRect || operation.signal.aborted) return;
       }
       const capture = selectionRect ? await cropScreenshotCapture(baseCapture, selectionRect) : baseCapture;
       if (operation.signal.aborted) return;
-      const annotations = await annotateCaptureOnPage(capture, [], operation.signal);
+      const annotations = await annotateCaptureOnPage(capture, [], operation.signal, resolved.theme);
       if (!annotations || operation.signal.aborted) return;
       const annotatedBlob = annotations.length > 0 ? await composeScreenshotBlob(capture, annotations) : capture.blob;
       if (operation.signal.aborted) return;
@@ -798,7 +801,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     if (!operation) return;
     root.style.display = "none";
     try {
-      const annotations = await annotateCaptureOnPage({ blob: state.originalBlob, width: state.width, height: state.height, contentType: state.contentType }, state.annotations, operation.signal);
+      const annotations = await annotateCaptureOnPage({ blob: state.originalBlob, width: state.width, height: state.height, contentType: state.contentType }, state.annotations, operation.signal, resolved.theme);
       if (!annotations || operation.signal.aborted) return;
       if (sameAnnotations(annotations, state.annotations)) return;
       await updateScreenshotAnnotations(state.id, annotations, operation.signal);

@@ -1,9 +1,10 @@
 import type { FeedbackScreenshotCapture, ViewportSelectionRect } from "../types";
 import { node } from "../widget/dom";
+import { applyTheme, type FeedbackWidgetThemeName } from "../widget/theme";
 import { promiseWithAbort } from "./abort";
 import { canvasToBlob, imageFromBlob } from "./image";
 
-export async function selectScreenshotArea(capture: FeedbackScreenshotCapture, signal?: AbortSignal): Promise<ViewportSelectionRect | null> {
+export async function selectScreenshotArea(capture: FeedbackScreenshotCapture, signal?: AbortSignal, theme?: FeedbackWidgetThemeName): Promise<ViewportSelectionRect | null> {
   let source: HTMLImageElement;
   try {
     source = await promiseWithAbort(imageFromBlob(capture.blob), signal);
@@ -13,6 +14,7 @@ export async function selectScreenshotArea(capture: FeedbackScreenshotCapture, s
   }
   return new Promise((resolve) => {
     const overlay = document.createElement("div");
+    applyTheme(overlay, theme);
     const help = node("div", { className: "afw-selection-help", text: "Drag on the screenshot to crop · Esc to cancel" });
     const image = document.createElement("img");
     const box = document.createElement("div");

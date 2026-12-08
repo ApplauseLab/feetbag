@@ -1,4 +1,5 @@
 import type { FeedbackPageContext } from "../types";
+import type { FeedbackWidgetThemeName } from "../widget/theme";
 import { pageContext } from "../page-context";
 import { stopStreams, tracksByKind } from "../capture/streams";
 import { createRecordingAnnotationOverlay, type RecordingAnnotationOverlay } from "../annotation/recording-overlay";
@@ -41,6 +42,7 @@ export interface RecordingSession {
 }
 
 export interface RecordingSessionEvents {
+  readonly theme?: FeedbackWidgetThemeName;
   /** The phase or error changed. Never fires before `startRecordingSession` has returned. */
   readonly onChange: (session: RecordingSession) => void;
   /** The session ended with a recording. */
@@ -186,6 +188,7 @@ export function startRecordingSession(events: RecordingSessionEvents): Recording
       liveDisplayVideoTrack(displayStream);
       if (startupCancelled || discarded || displayEnded) throw new Error("The shared display ended before recording started.");
       overlay = createRecordingAnnotationOverlay({
+        theme: events.theme,
         onStop: () => handle.stop(),
         microphoneAvailable: output.audioSources.includes("microphone"),
         displayAudioAvailable: output.audioSources.includes("display"),
