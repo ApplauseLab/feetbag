@@ -86,13 +86,17 @@ async function loadRuntime(config: LiveFeedbackWidgetConfig, signal: AbortSignal
 async function runtimeBlobUrl(runtimeUrl: string, config: LiveFeedbackWidgetConfig, signal: AbortSignal) {
   if (typeof fetch !== "function") throw new Error("Feetbag runtime fetch requires fetch");
   if (typeof URL === "undefined" || typeof URL.createObjectURL !== "function") throw new Error("Feetbag runtime fetch requires URL.createObjectURL");
-  return withRequestSignal(signal, config.runtimeRequestInit, async (init) => {
+  const source = await withRequestSignal(signal, config.runtimeRequestInit, async (init) => {
     const response = await fetch(runtimeUrl, init);
     if (!response.ok) throw new Error(`Feetbag runtime request failed: ${response.status}`);
     const source = await response.text();
     init.signal!.throwIfAborted();
-    return URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
+    return source;
   });
+  // Allocate only after the cancellable request settles. Otherwise its abort race
+  // can discard an already-created URL before loadRuntime can own/revoke it.
+  signal.throwIfAborted();
+  return URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
 }
 
 async function fetchManifest(config: LiveFeedbackWidgetConfig, signal: AbortSignal): Promise<RuntimeManifest> {
