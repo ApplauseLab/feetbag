@@ -1,4 +1,5 @@
 import { observePageNavigation } from "../page-navigation";
+import { applyTheme, type FeedbackWidgetThemeName } from "../widget/theme";
 import type { FeedbackPageContext } from "../types";
 import { pageContext, samePage } from "../page-context";
 import { clamp, formatDuration, iconButton, iconTextButton, isEditableEventTarget, node, shieldWidgetEvents } from "../widget/dom";
@@ -246,4 +247,3 @@ export function createRecordingAnnotationOverlay(options: { theme?: FeedbackWidg
 function pageKey(page: FeedbackPageContext) {
   return page.origin + page.route;
 }
-import { applyTheme, type FeedbackWidgetThemeName } from "../widget/theme";
