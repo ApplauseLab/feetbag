@@ -26,9 +26,10 @@ export async function openPanel(page: Page) {
 
 export async function commentOnElement(page: Page, target: ReturnType<Page["getByRole"]>, comment: string) {
   await panel(page).getByRole("button", { name: "Add element" }).click();
-  await expect(page.getByText("Click an element to attach it.")).toBeVisible();
+  await expect(page.locator(".afw-picker-help")).toBeVisible();
   await target.click();
   const input = panel(page).locator("#feedback-element-comment");
+  await expect(input).toBeFocused();
   await input.fill(comment);
   await panel(page).getByRole("button", { name: "Add comment" }).click();
   await expect(panel(page).getByText(comment)).toBeVisible();

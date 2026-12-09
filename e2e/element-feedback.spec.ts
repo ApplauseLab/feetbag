@@ -1,6 +1,30 @@
 import { expect, test } from "@playwright/test";
 import { commentOnElement, exportZip, openDemo, openPanel, panel, uniqueSession } from "./support";
 
+test("touch picker previews, reselects and confirms before focusing the comment", async ({ browser }, testInfo) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  await context.addInitScript(() => {
+    Object.defineProperty(navigator.mediaDevices, "getDisplayMedia", { value: undefined });
+  });
+  const page = await context.newPage();
+  await openDemo(page, "/orders", uniqueSession(testInfo));
+  await openPanel(page);
+  await panel(page).getByRole("button", { name: "Add recording", exact: true }).tap();
+  await page.getByRole("button", { name: "Dismiss recording error" }).tap();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await panel(page).getByRole("button", { name: "Add element", exact: true }).tap();
+  await page.getByRole("button", { name: "Add Everyday Tote to bag" }).tap();
+  await expect(panel(page)).toBeHidden();
+  await expect(page.locator(".afw-hover-box")).toBeVisible();
+  await expect(page.locator(".afw-picker-label")).toContainText("Everyday Tote");
+  await page.getByRole("button", { name: "Add Ceramic Mug to bag" }).tap();
+  await expect(page.locator(".afw-picker-label")).toContainText("Ceramic Mug");
+  await page.getByRole("button", { name: "Confirm element", exact: true }).tap();
+  await expect(panel(page).getByRole("textbox")).toBeFocused();
+  await expect(page.locator(".afw-hover-box")).toHaveCount(0);
+  await context.close();
+});
+
 test("keeps unfinished element text through screenshot choices and panel reopening", async ({ page }, testInfo) => {
   await openDemo(page, "/orders", uniqueSession(testInfo));
   await openPanel(page);

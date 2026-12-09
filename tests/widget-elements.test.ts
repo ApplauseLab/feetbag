@@ -5,6 +5,55 @@ import { waitUntil } from "./harness/wait";
 import { downloadExport, exportPayload, textFile, unzip } from "./harness/export";
 
 describe("widget elements", () => {
+  it("dismisses recording errors without losing feedback", () => {
+    const widget = mountFeedbackWidget({ projectKey: "dismiss-error" });
+    clickButton("Feetbag");
+    clickButton("Add recording");
+    expect(document.querySelector(".afw-recording-error")?.textContent).toContain("not supported");
+    clickButton("Dismiss recording error");
+    expect(document.querySelector(".afw-recording-error")).toBeNull();
+    clickButton("Close Feetbag");
+    clickButton("Feetbag");
+    expect(document.querySelector(".afw-recording-error")).toBeNull();
+    widget.unmount();
+  });
+
+  it("focuses the comment immediately after picking an element", () => {
+    const target = document.createElement("button");
+    document.body.append(target);
+    const widget = mountFeedbackWidget({ projectKey: "picker-focus" });
+    clickButton("Feetbag");
+    clickButton("Add element");
+    target.click();
+    expect(document.activeElement?.id).toBe("feedback-element-comment");
+    widget.unmount();
+  });
+
+  it("previews and changes a touch selection before confirmation, then focuses the comment", () => {
+    const first = document.createElement("button");
+    first.textContent = "First preview";
+    const second = document.createElement("button");
+    second.textContent = "Second preview";
+    document.body.append(first, second);
+    const widget = mountFeedbackWidget({ projectKey: "touch-picker" });
+    clickButton("Feetbag");
+    clickButton("Add element");
+    const tap = (target: HTMLElement) => {
+      target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" }));
+      target.click();
+    };
+    tap(first);
+    expect(document.querySelector("#feedback-element-comment") === null).toBe(true);
+    expect(document.querySelector(".afw-picker-help")?.textContent).toContain("First preview");
+    tap(second);
+    expect(document.querySelector(".afw-picker-help")?.textContent).toContain("Second preview");
+    clickButton("Confirm element");
+    expect(document.activeElement?.id).toBe("feedback-element-comment");
+    expect(document.querySelector(".afw-element-box")?.textContent).toContain("Second preview");
+    expect(document.querySelector(".afw-hover-box")).toBeNull();
+    widget.unmount();
+  });
+
   it("adds, edits, and removes comments on one selected element", async () => {
     const target = document.createElement("button");
     target.id = "submit-order";
@@ -27,7 +76,7 @@ describe("widget elements", () => {
     clickButton("Add element");
     target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     expect(document.querySelector("#feedback-element-comment")).toBeNull();
-    clickButton("Add comment");
+    expect(document.activeElement?.id).toBe("feedback-new-comment-0");
     setValue("#feedback-new-comment-0", "It also needs a loading state.");
     clickButton("Add comment");
     clickButton("Edit");

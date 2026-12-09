@@ -85,6 +85,8 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
 
   let open = false;
   let selecting = false;
+  let pickerPreview: { metadata: FeedbackSelectedElement; confirm: () => void } | null = null;
+  let dismissedDraftError: string | null = null;
   let selectedElement: FeedbackSelectedElement | null = null;
   let selectedElementPage: FeedbackPageContext | null = null;
   let selectedElementText = "";
@@ -149,7 +151,11 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     const previousPanel = root.querySelector<HTMLElement>(".afw-panel");
     const previousPanelScrollTop = previousPanel?.scrollTop ?? 0;
     root.replaceChildren();
-    if (selecting) root.append(node("div", { className: "afw-picker-help", text: "Click an element to attach it." }));
+    if (selecting) root.append(node("div", { className: "afw-picker-help" }, [
+      node("div", { className: "afw-picker-label", text: pickerPreview ? elementDisplayName(pickerPreview.metadata) : "Select an element. On touch, tap to preview, then confirm." }),
+      ...(pickerPreview ? [button("Confirm element", "afw-button secondary", pickerPreview.confirm)] : []),
+      button("Cancel picking", "afw-button ghost", cancelSelecting),
+    ]));
     if (open) {
       const shouldAnimate = !panelOpenRendered;
       const currentPanel = panel();
@@ -159,6 +165,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     }
     panelOpenRendered = open;
     const toggleOpen = () => {
+      if (selecting) { cancelSelecting(); return; }
       open = !open;
       exportChoices = null;
       footerMenuOpen = false;
@@ -204,9 +211,10 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     );
     if (selectedElement) formElement.append(elementBox());
     if (showScreenshotChoices) formElement.append(screenshotChoiceBox());
-    if (screenshotError) formElement.append(node("div", { className: "afw-box afw-recording-error", text: screenshotError }));
-    if (recordingError) formElement.append(node("div", { className: "afw-box afw-recording-error", text: recordingError }));
-    if (draft.error()) formElement.append(node("div", { className: "afw-box afw-recording-error", text: draft.error()! }));
+    if (screenshotError) formElement.append(errorNotice(screenshotError, "Dismiss screenshot error", () => { screenshotError = null; }));
+    if (recordingError) formElement.append(errorNotice(recordingError, "Dismiss recording error", () => { recordingError = null; }));
+    const draftError = draft.error();
+    if (draftError && draftError !== dismissedDraftError) formElement.append(errorNotice(draftError, "Dismiss storage error", () => { dismissedDraftError = draftError; }));
     formElement.append(feedbackItems(), panelFooter());
     formElement.addEventListener("submit", (event) => {
       event.preventDefault();
@@ -238,6 +246,15 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
       url: window.location.href, path: window.location.pathname || "/",
       page: pageContext(), browser: browserMetadata(), createdAt: new Date().toISOString(),
     });
+  }
+
+  function errorNotice(message: string, label: string, dismiss: () => void) {
+    const notice = node("div", { className: "afw-box afw-recording-error afw-error-notice" }, [
+      node("span", { text: message }),
+      iconButton(label, closeIcon(), () => { dismiss(); render(); }, "afw-button ghost afw-error-dismiss"),
+    ]);
+    notice.setAttribute("role", "alert");
+    return notice;
   }
 
   function panelFooter() {
@@ -707,24 +724,50 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     recordingThumbnails.clear();
   }
 
+  function cancelSelecting() {
+    stopPicker?.();
+    stopPicker = null;
+    pickerPreview = null;
+    selecting = false;
+    open = true;
+    render();
+  }
+
   function startSelecting() {
     stopPicker?.();
     showScreenshotChoices = false;
     selecting = true;
+    pickerPreview = null;
     open = false;
     render();
     stopPicker = startElementPicker({
       theme: resolved.theme,
       ignore: (target) => root.contains(target as Node),
+      onPreview: (metadata, confirm) => {
+        pickerPreview = { metadata, confirm };
+        render();
+      },
       onPick: (metadata) => {
         const selectedPage = pageContext();
-        selectedElement = draft.view().elementComments.some((item) => samePage(item.page, selectedPage) && sameElement(item.element, metadata)) ? null : metadata;
+        const existingIndex = draft.view().elementComments.findIndex((item) => samePage(item.page, selectedPage) && sameElement(item.element, metadata));
+        selectedElement = existingIndex >= 0 ? null : metadata;
         selectedElementPage = selectedElement ? selectedPage : null;
         selectedElementText = "";
         if (selectedElement) expandedItem = null;
+        else {
+          expandedItem = { kind: "element", index: existingIndex };
+          addingCommentIndex = existingIndex;
+          additionalCommentText = "";
+        }
+        pickerPreview = null;
+        stopPicker = null;
         selecting = false;
         open = true;
+        // Focus must stay in the pick/confirm gesture for mobile keyboards.
+        // The opening animation starts with visibility:hidden, which rejects focus.
+        panelOpenRendered = true;
         render();
+        root.querySelector<HTMLTextAreaElement>(selectedElement ? "#feedback-element-comment" : `#feedback-new-comment-${existingIndex}`)?.focus();
       },
     });
   }
