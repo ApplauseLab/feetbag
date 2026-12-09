@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { mountFeedbackWidget } from "../src/index";
 import { buttonLabels, buttonWithLabel, clickButton, clickNthButton, feedbackItemCount, hasButton, setValue, startEntireSurfaceCapture } from "./harness/widget";
 import { waitUntil } from "./harness/wait";
-import { exportPayload, textFile, unzip } from "./harness/export";
+import { downloadExport, exportPayload, textFile, unzip } from "./harness/export";
 import { TestMediaStream, TestMediaStreamTrack } from "./setup";
 import { dispatchPointer, setElementRect, testCanvasContext } from "./harness/canvas";
 import { areaSelectionElements, installScreenshotHarness, openAreaSelection } from "./harness/screenshot";
@@ -48,6 +48,7 @@ describe("widget screenshot capture", () => {
     clickButton("Save");
     await waitUntil(() => hasButton("Download screenshot"));
     document.querySelector<HTMLFormElement>("form")?.requestSubmit();
+    await downloadExport();
 
     await waitUntil(() => downloadedBlob?.type === "application/zip");
     const zip = await unzip(downloadedBlob!);
@@ -347,6 +348,7 @@ describe("widget screenshot capture", () => {
     clickButton("Save");
     await waitUntil(() => hasButton("Screenshot 2"));
     document.querySelector<HTMLFormElement>("form")?.requestSubmit();
+    await downloadExport();
 
     await waitUntil(() => downloadedBlob?.type === "application/zip");
     const zip = await unzip(downloadedBlob!);
@@ -404,6 +406,7 @@ describe("widget screenshot capture", () => {
     clickNthButton("Edit", 1);
     clickNthButton("Remove", 1);
     document.querySelector<HTMLFormElement>("form")?.requestSubmit();
+    await downloadExport();
 
     await waitUntil(() => downloadedBlob?.type === "application/zip");
     const payload = JSON.parse(textFile(await unzip(downloadedBlob!), "feedback.json"));

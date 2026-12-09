@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { mountFeedbackWidget } from "../src/index";
 import { clickButton, clickNthButton, feedbackItemCount, setValue } from "./harness/widget";
 import { waitUntil } from "./harness/wait";
-import { exportPayload, textFile, unzip } from "./harness/export";
+import { downloadExport, exportPayload, textFile, unzip } from "./harness/export";
 
 describe("widget elements", () => {
   it("adds, edits, and removes comments on one selected element", async () => {
@@ -35,6 +35,7 @@ describe("widget elements", () => {
     clickButton("Save");
     clickNthButton("Remove", 1);
     document.querySelector<HTMLFormElement>("form")?.requestSubmit();
+    await downloadExport();
 
     await waitUntil(() => downloadedBlob?.type === "application/zip");
     const payload = JSON.parse(textFile(await unzip(downloadedBlob!), "feedback.json"));

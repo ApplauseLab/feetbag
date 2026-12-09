@@ -46,7 +46,7 @@ test("comments on a picked element and exports it in a valid ZIP", async ({ page
   await expect(panel(page).getByText("Elements · 1", { exact: false })).toBeVisible();
   const zip = await exportZip(page, "Export 1 item");
 
-  expect(zip.filename).toMatch(new RegExp(`^feedback-feetbag-live-demo-${session}-\\d+\\.zip$`));
+  expect(zip.filename).toMatch(/^feetbag-localhost-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z\.zip$/);
   expect([...zip.files.keys()]).toEqual(["feedback.json"]);
   const payload = zip.json();
   expect(payload).toMatchObject({
