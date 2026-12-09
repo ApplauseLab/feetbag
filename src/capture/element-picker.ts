@@ -5,6 +5,7 @@ interface ElementPickerOptions {
   readonly theme?: FeedbackWidgetThemeName;
   readonly ignore: (target: EventTarget | null) => boolean;
   readonly onPick: (metadata: FeedbackSelectedElement) => void;
+  readonly onPreview?: (metadata: FeedbackSelectedElement, confirm: () => void) => void;
 }
 
 export function startElementPicker(options: ElementPickerOptions): () => void {
@@ -12,13 +13,27 @@ export function startElementPicker(options: ElementPickerOptions): () => void {
   applyTheme(hoverBox, options.theme);
   hoverBox.className = "afw-hover-box";
   document.documentElement.appendChild(hoverBox);
+  hoverBox.hidden = true;
+  let touch = window.matchMedia("(hover: none) and (pointer: coarse)").matches;
+  let preview: Element | null = null;
+  let stopped = false;
+
+  function highlight(target: Element) {
+    const rect = target.getBoundingClientRect();
+    hoverBox.hidden = false;
+    Object.assign(hoverBox.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
+  }
+
+  function onPointerDown(event: PointerEvent) {
+    if (!options.ignore(event.target)) touch = event.pointerType === "touch" || event.pointerType === "pen";
+  }
 
   function onMove(event: MouseEvent) {
+    if (touch || preview) return;
     if (options.ignore(event.target)) return;
     const target = event.target instanceof Element ? event.target : null;
     if (!target) return;
-    const rect = target.getBoundingClientRect();
-    Object.assign(hoverBox.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
+    highlight(target);
   }
 
   function onClick(event: MouseEvent) {
@@ -27,18 +42,42 @@ export function startElementPicker(options: ElementPickerOptions): () => void {
     if (!metadata) return;
     event.preventDefault();
     event.stopPropagation();
+    if (touch && options.onPreview) {
+      preview = event.target as Element;
+      highlight(preview);
+      options.onPreview(metadata, () => {
+        if (stopped || !preview?.isConnected) return;
+        const current = elementMetadata(preview);
+        if (!current) return;
+        stop();
+        options.onPick(current);
+      });
+      return;
+    }
     stop();
     options.onPick(metadata);
   }
 
   function stop() {
+    stopped = true;
     hoverBox.remove();
     document.removeEventListener("mousemove", onMove, true);
     document.removeEventListener("click", onClick, true);
+    document.removeEventListener("pointerdown", onPointerDown, true);
+    document.removeEventListener("scroll", onViewportChange, true);
+    window.removeEventListener("resize", onViewportChange);
+  }
+
+  function onViewportChange() {
+    if (preview) highlight(preview);
+    else hoverBox.hidden = true;
   }
 
   document.addEventListener("mousemove", onMove, true);
   document.addEventListener("click", onClick, true);
+  document.addEventListener("pointerdown", onPointerDown, true);
+  document.addEventListener("scroll", onViewportChange, true);
+  window.addEventListener("resize", onViewportChange);
   return stop;
 }
 
