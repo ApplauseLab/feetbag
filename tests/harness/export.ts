@@ -1,4 +1,10 @@
 import { waitUntil } from "./wait";
+import { clickButton } from "./widget";
+
+export async function downloadExport() {
+  await waitUntil(() => [...document.querySelectorAll<HTMLButtonElement>("button")].some((button) => button.textContent === "Download" && !button.disabled));
+  clickButton("Download");
+}
 
 export async function exportPayload() {
   return (await exportPackage()).payload;
@@ -13,6 +19,7 @@ export async function exportPackage() {
   };
   try {
     document.querySelector<HTMLFormElement>("form")?.requestSubmit();
+    await downloadExport();
     await waitUntil(() => downloadedBlob?.type === "application/zip");
     const zip = await unzip(downloadedBlob!);
     return { payload: JSON.parse(textFile(zip, "feedback.json")), zip };

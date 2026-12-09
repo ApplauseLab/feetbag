@@ -64,10 +64,10 @@ describe("widget draft", () => {
     const second = mountFeedbackWidget({ projectKey: "clear-persistent-draft", environment: "staging" });
     clickButton("Feetbag");
     await new Promise((resolve) => setTimeout(resolve, 0));
-    const { payload } = await exportPackage();
-    expect(payload.elementComments).toEqual([]);
-    expect(payload.screenshots).toEqual([]);
-    expect(payload.recordings).toEqual([]);
+    expect(feedbackItemCount("element")).toBe(0);
+    expect(feedbackItemCount("screenshot")).toBe(0);
+    expect(feedbackItemCount("recording")).toBe(0);
+    expect(document.querySelector<HTMLButtonElement>(".afw-export")?.disabled).toBe(true);
     second.unmount();
   });
 
@@ -306,10 +306,10 @@ describe("widget draft", () => {
     clickButton("Remove element");
     document.querySelector<HTMLFormElement>("form")?.requestSubmit();
 
-    await waitUntil(() => downloadedBlob?.type === "application/zip");
-    const payload = JSON.parse(textFile(await unzip(downloadedBlob!), "feedback.json"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(confirmCalls).toBe(0);
-    expect(payload.elementComments).toEqual([]);
+    expect(downloadedBlob).toBeNull();
+    expect(document.querySelector<HTMLButtonElement>(".afw-export")?.disabled).toBe(true);
     widget.unmount();
   });
 
@@ -353,7 +353,7 @@ describe("widget draft", () => {
     harness.restore();
     const restoredWidget = mountFeedbackWidget({ projectKey: "artifact-pages", environment: "staging" });
     clickButton("Feetbag");
-    await waitUntil(() => hasButton("More options"));
+    await waitUntil(() => hasButton("Export 3 items"));
     const payload = await exportPayload();
     expect(payload.elementComments[0].page.route).toBe("/comment-page");
     expect(payload.screenshot.page.route).toBe("/capture-start");

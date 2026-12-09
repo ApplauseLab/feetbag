@@ -35,9 +35,10 @@ export async function commentOnElement(page: Page, target: ReturnType<Page["getB
 }
 
 export async function exportZip(page: Page, buttonName: string | RegExp) {
+  await panel(page).getByRole("button", { name: buttonName }).click();
   const [download] = await Promise.all([
     page.waitForEvent("download"),
-    panel(page).getByRole("button", { name: buttonName }).click(),
+    panel(page).getByRole("button", { name: "Download", exact: true }).click(),
   ]);
   return readZipDownload(download);
 }

@@ -24,7 +24,7 @@ function field(id: string, labelText: string, control: HTMLElement) {
 
 export function animateIn(element: HTMLElement, from: gsap.TweenVars = {}) {
   if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
-  gsap.fromTo(element, { autoAlpha: 0, ...from }, { autoAlpha: 1, y: 0, scale: 1, duration: 0.22, ease: "power2.out" });
+  gsap.fromTo(element, { autoAlpha: 0, ...from }, { autoAlpha: 1, x: 0, y: 0, scale: 1, duration: 0.22, ease: "power2.out" });
 }
 
 function capitalize(value: string) {

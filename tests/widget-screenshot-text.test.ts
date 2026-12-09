@@ -3,7 +3,7 @@ import { activeTool, annotationEditor, testCanvasContext, type CanvasTextCall } 
 import { openScreenshotEditor, screenshotCanvas } from "./harness/screenshot";
 import { buttonWithLabel, clickButton, hasButton } from "./harness/widget";
 import { waitUntil } from "./harness/wait";
-import { textFile, unzip } from "./harness/export";
+import { downloadExport, textFile, unzip } from "./harness/export";
 
 describe("widget screenshot text", () => {
   it("creates and exports positioned multiline screenshot text without a native prompt", async () => {
@@ -37,6 +37,7 @@ describe("widget screenshot text", () => {
     clickButton("Save");
     await waitUntil(() => hasButton("Download screenshot"));
     document.querySelector<HTMLFormElement>("form")?.requestSubmit();
+    await downloadExport();
 
     await waitUntil(() => downloadedBlob?.type === "application/zip");
     const payload = JSON.parse(textFile(await unzip(downloadedBlob!), "feedback.json"));
@@ -165,6 +166,7 @@ describe("widget screenshot text", () => {
     clickButton("Save");
     await waitUntil(() => hasButton("Download screenshot"));
     document.querySelector<HTMLFormElement>("form")?.requestSubmit();
+    await downloadExport();
 
     await waitUntil(() => downloadedBlob?.type === "application/zip");
     const payload = JSON.parse(textFile(await unzip(downloadedBlob!), "feedback.json"));

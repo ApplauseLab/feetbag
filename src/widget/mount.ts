@@ -57,6 +57,9 @@ import { composeScreenshotBlob } from "../annotation/render";
 import { annotateCaptureOnPage } from "../annotation/screenshot-editor";
 import { recordingSupported, startRecordingSession, type RecordingSession } from "../recording/session";
 import { createZip } from "../export/zip";
+import { feedbackNaming } from "../export/naming";
+import { feedbackExportActions } from "./share";
+import { widgetInfo } from "./info";
 import { createFeedbackExport, type FeedbackExportSnapshot } from "../export/package";
 
 type ExpandedItem =
@@ -92,6 +95,8 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   let unmounted = false;
   let stopPicker: (() => void) | null = null;
   let lastExportSnapshot: FeedbackExportSnapshot | null = null;
+  let exportChoices: HTMLElement | null = null;
+  let exportDraft: object | null = null;
   let addingCommentIndex: number | null = null;
   let editingComment: { readonly elementIndex: number; readonly commentIndex: number; text: string } | null = null;
   let expandedItem: ExpandedItem | null = null;
@@ -133,6 +138,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
 
   function render() {
     if (unmounted) return;
+    if (exportChoices && exportDraft !== draft.view()) exportChoices = null;
     for (const id of new Set([...recordingPlayers.keys(), ...recordingThumbnails.keys()])) {
       if (!draft.view().recordings.some((item) => item.id === id)) releaseRecordingMedia(id);
     }
@@ -154,6 +160,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     panelOpenRendered = open;
     const toggleOpen = () => {
       open = !open;
+      exportChoices = null;
       footerMenuOpen = false;
       render();
     };
@@ -203,19 +210,34 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     formElement.append(feedbackItems(), panelFooter());
     formElement.addEventListener("submit", (event) => {
       event.preventDefault();
+      if (!draft.hasItems()) return;
       footerMenuOpen = false;
-      lastExportSnapshot = createFeedbackExport({
-        ...draft.view(), selectedElement,
-      }, {
-        projectKey: resolved.projectKey, environment: resolved.environment,
-        reviewSessionId: resolved.reviewSessionId, release: resolved.release,
-        url: window.location.href, path: window.location.pathname || "/",
-        page: pageContext(), browser: browserMetadata(), createdAt: new Date().toISOString(),
-      });
-      void exportFeedbackZip(lastExportSnapshot);
+      const snapshot = feedbackSnapshot();
+      exportDraft = draft.view();
+      exportChoices = feedbackExportActions(snapshot, () => {
+        exportChoices = null;
+        render();
+        root.querySelector<HTMLButtonElement>(".afw-export")?.focus();
+      }, () => { lastExportSnapshot = snapshot; });
       render();
+      animateIn(exportChoices, { y: 3, scale: 0.97 });
+      // Run only for this Export action. CSS entrance animations replay when render reattaches the footer.
+      exportChoices.querySelectorAll<HTMLButtonElement>("button").forEach((choice, index) => {
+        animateIn(choice, { x: index === 0 ? 12 : -12, scale: 0.96 });
+      });
     });
     return formElement;
+  }
+
+  function feedbackSnapshot() {
+    return createFeedbackExport({
+      ...draft.view(), selectedElement,
+    }, {
+      projectKey: resolved.projectKey, environment: resolved.environment,
+      reviewSessionId: resolved.reviewSessionId, release: resolved.release,
+      url: window.location.href, path: window.location.pathname || "/",
+      page: pageContext(), browser: browserMetadata(), createdAt: new Date().toISOString(),
+    });
   }
 
   function panelFooter() {
@@ -232,10 +254,14 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
         clearConfirmation = true;
         render();
       })] : []),
+      node("div", { className: "afw-menu-info" }, [
+        node("strong", { className: "afw-section-title", text: "Info" }), widgetInfo(),
+      ]),
     ];
-    const footerActions = node("div", { className: "afw-footer-actions" }, [
-      button(itemCount > 0 ? `Export ${itemCount} item${itemCount === 1 ? "" : "s"}` : "Export", "afw-button afw-export", undefined, "submit"),
-    ]);
+    const exportButton = button(itemCount > 0 ? `Export ${itemCount} item${itemCount === 1 ? "" : "s"}` : "Export", "afw-button afw-export", undefined, "submit");
+    exportButton.disabled = itemCount === 0;
+    if (itemCount === 0) exportButton.title = "Add feedback to export";
+    const footerActions = node("div", { className: "afw-footer-actions" }, [exportChoices ?? exportButton]);
     if (menuItems.length > 0) {
       const more = iconButton("More options", moreIcon(), () => {
         footerMenuOpen = !footerMenuOpen;
@@ -849,7 +875,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
 
   async function exportFeedbackZip(snapshot: FeedbackExportSnapshot) {
     const zip = await createZip(snapshot.files);
-    downloadBlob(zip, `feedback-${resolved.projectKey}-${resolved.reviewSessionId || "ad-hoc"}-${Date.now()}.zip`);
+    downloadBlob(zip, feedbackNaming(snapshot).filename);
   }
 
   async function clearFeedback() {
@@ -869,6 +895,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
         editingComment = null;
         screenshotNoteEditor = null;
         lastExportSnapshot = null;
+        exportChoices = null;
         clearConfirmation = false;
       });
     } finally {

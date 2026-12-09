@@ -2,8 +2,18 @@ import { describe, expect, it } from "bun:test";
 import { mountFeedbackWidget } from "../src/index";
 import { buttonLabels, clickButton, feedbackItemCount, hasButton, openRecording, setValue } from "./harness/widget";
 import { waitUntil } from "./harness/wait";
-import { exportPackage, textFile, unzip } from "./harness/export";
+import { downloadExport, exportPackage, textFile, unzip } from "./harness/export";
 import { installRecordingHarness } from "./harness/recording";
+
+function addComment() {
+  const target = document.createElement("button");
+  target.textContent = "Checkout";
+  document.body.append(target);
+  clickButton("Add element");
+  target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+  setValue("#feedback-element-comment", "Checkout does not work");
+  clickButton("Add comment");
+}
 
 describe("widget export", () => {
   it("shows and exports without feedback query params", async () => {
@@ -17,7 +27,15 @@ describe("widget export", () => {
     const widget = mountFeedbackWidget({ projectKey: "guardiola", environment: "staging" });
     expect(document.querySelector<HTMLButtonElement>(".afw-trigger")?.textContent).toBe("Feetbag");
     clickButton("Feetbag");
+    expect(document.querySelector<HTMLButtonElement>(".afw-export")?.disabled).toBe(true);
     document.querySelector<HTMLFormElement>("form")?.requestSubmit();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(downloadedBlob).toBeNull();
+    addComment();
+    expect(document.querySelector<HTMLButtonElement>(".afw-export")?.disabled).toBe(false);
+    document.querySelector<HTMLFormElement>("form")?.requestSubmit();
+    expect(downloadedBlob).toBeNull();
+    await downloadExport();
 
     await waitUntil(() => downloadedBlob?.type === "application/zip");
     const payload = JSON.parse(textFile(await unzip(downloadedBlob!), "feedback.json"));
@@ -36,7 +54,9 @@ describe("widget export", () => {
 
     const widget = mountFeedbackWidget({ projectKey: "guardiola", environment: "staging" });
     document.querySelector<HTMLButtonElement>(".afw-trigger")?.click();
+    addComment();
     document.querySelector<HTMLFormElement>("form")?.requestSubmit();
+    await downloadExport();
 
     await waitUntil(() => downloadedBlob?.type === "application/zip");
     const zip = await unzip(downloadedBlob!);
@@ -49,8 +69,8 @@ describe("widget export", () => {
     expect(payload.release).toBe("abc123");
     expect(payload.recording).toBeNull();
     expect(payload.recordings).toEqual([]);
-    expect(payload.elementComments).toEqual([]);
-    expect(payload.title).toBe("Feedback");
+    expect(payload.elementComments[0].comments).toEqual(["Checkout does not work"]);
+    expect(payload.title).toBe("1 commented element");
     expect(payload.page.route).toBe("/orders/new?feedbackSession=review-1&release=abc123");
     widget.unmount();
   });
@@ -122,6 +142,7 @@ describe("widget export", () => {
     expect(buttonLabels()).toContain("Recording 1");
     expect(buttonLabels()).toContain("Recording 2");
     document.querySelector<HTMLFormElement>("form")?.requestSubmit();
+    await downloadExport();
 
     await waitUntil(() => downloadedBlob?.type === "application/zip");
     const zip = await unzip(downloadedBlob!);
@@ -154,6 +175,7 @@ describe("widget export", () => {
     clickButton("Stop recording");
     await waitUntil(() => feedbackItemCount("recording") === 1);
     document.querySelector<HTMLFormElement>("form")?.requestSubmit();
+    await downloadExport();
     await waitUntil(() => downloadedZips.length === 1);
 
     clickButton("Add recording");
