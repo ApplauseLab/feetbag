@@ -59,10 +59,10 @@ The demo is tracked under `demo/`; the runtime entry is no longer a monolith.
 | Installed package | Consumer lockfile/registry metadata; `package.json` declares the source version only |
 | Local demo | URL's `runtime` selection, the serving process's working directory, and the built runtime |
 
-Default staging manifest:
+Example self-hosted staging manifest (configure your own URL):
 
 ```text
-https://d468mdgbtgv4w.cloudfront.net/channels/staging.json
+https://feedback.example.com/channels/staging.json
 ```
 
 Do not copy a deployment SHA into this document as an evergreen status claim.
@@ -76,7 +76,7 @@ Use the existing `feetbag` tmux session for long-lived development processes:
 `widget` runs `bun run dev:widget`, and `website` runs `bun run dev:website`.
 Inspect process/worktree ownership before restarting either; do not interrupt a
 parallel task. The local demo uses `http://localhost:4173/?runtime=local`.
-Without `runtime=local`, it loads the hosted channel rather than your branch.
+The demo now always uses the locally built runtime, with or without `runtime=local`.
 
 Tests are mapped in [Architecture](ARCHITECTURE.md#verification-map). The former
 4,153-line widget suite is split by behavior with shared harnesses. Run a focused

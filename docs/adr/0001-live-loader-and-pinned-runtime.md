@@ -48,6 +48,11 @@ The live loader is the default because it lets one channel update repair or
 roll back Feetbag for all live-loader hosts. The pinned adapter is the escape
 hatch for hosts that prohibit remote ESM or require deployment-time pinning.
 
+Public distribution update (2026-12-11): operators must provide `manifestUrl`
+or `runtimeUrl`. The package has no default service or channel. Channels are
+selected by explicit manifest URL; existing operators retain live updates on
+their own infrastructure. The package is prepared for public npm under MIT.
+
 ### Runtime Publication
 
 Runtime bundles are immutable and addressed by source Git SHA:
@@ -97,7 +102,7 @@ does not change that privacy model.
 - A channel can be rolled back by changing one manifest.
 - Pinned hosts retain a fixed-build option.
 - S3 remains private.
-- CSS, GSAP, media capture, annotations, and ZIP generation stay local to the
+- CSS, native browser animation, media capture, annotations, and ZIP generation stay local to the
   Feetbag module rather than leaking into every host.
 
 ### Costs And Risks
@@ -142,7 +147,8 @@ multiple `Access-Control-Allow-Origin` values. CORS must have exactly one owner.
 1. Build and verify a runtime before updating a channel manifest.
 2. Use a source Git SHA as the runtime release version.
 3. Never overwrite an existing release object.
-4. Keep CORS in Lambda Function URL configuration only.
+4. Give CORS one owner: CloudFront response headers for static hosting, or
+   Function URL configuration for the legacy Lambda proxy.
 5. Verify manifest fetch, runtime import, visible trigger, and dialog open in a
    real browser after proxy or runtime deployment.
 6. Keep the pinned export available while any supported host forbids remote ESM.

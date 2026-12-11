@@ -1,5 +1,3 @@
-import { gsap } from "gsap";
-
 export function formatDuration(durationMs: number) {
   const totalSeconds = Math.max(0, Math.round(durationMs / 1000));
   const minutes = Math.floor(totalSeconds / 60);
@@ -22,9 +20,13 @@ function field(id: string, labelText: string, control: HTMLElement) {
   return node("div", { className: "afw-field" }, [label, control]);
 }
 
-export function animateIn(element: HTMLElement, from: gsap.TweenVars = {}) {
-  if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
-  gsap.fromTo(element, { autoAlpha: 0, ...from }, { autoAlpha: 1, x: 0, y: 0, scale: 1, duration: 0.22, ease: "power2.out" });
+export function animateIn(element: HTMLElement, from: { x?: number; y?: number; scale?: number } = {}) {
+  if (!element.animate || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+  const opacity = window.getComputedStyle(element).opacity;
+  element.animate([
+    { opacity: 0, transform: `translate(${from.x ?? 0}px, ${from.y ?? 0}px) scale(${from.scale ?? 1})` },
+    { opacity, transform: "none" },
+  ], { duration: 220, easing: "cubic-bezier(0.215, 0.61, 0.355, 1)" });
 }
 
 function capitalize(value: string) {

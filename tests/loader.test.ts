@@ -52,7 +52,7 @@ describe("live Feetbag loader", () => {
       Object.assign(globalThis, { fetch: (_url: RequestInfo | URL, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
         init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
       }) });
-      mountFeedbackWidget({ projectKey: "test", loadTimeoutMs: 1, onLoadError: (value) => { error = value; } });
+      mountFeedbackWidget({ projectKey: "test", manifestUrl: "https://example.test/manifest", loadTimeoutMs: 1, onLoadError: (value) => { error = value; } });
       await waitUntil(() => error !== undefined);
       expect(error).toBeInstanceOf(DOMException);
     } finally {
