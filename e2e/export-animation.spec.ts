@@ -9,7 +9,9 @@ test("does not replay the export split animation on unrelated renders", async ({
   const download = panel(page).getByRole("button", { name: "Download", exact: true });
   await expect(download).toBeEnabled();
   await expect(download).toHaveCSS("opacity", "1");
-  await expect(download).toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, 0)");
+  await expect(download).toHaveCSS("transform", "none");
+  // Disabled actions retain their CSS opacity once the entrance animation ends.
+  const restingOpacity = await panel(page).locator(".afw-export-choices button").evaluateAll(buttons => buttons.map(button => getComputedStyle(button).opacity));
 
   await page.evaluate(() => {
     const observed = window as typeof window & { exportAnimationStarts: number };
@@ -26,11 +28,13 @@ test("does not replay the export split animation on unrelated renders", async ({
       const buttons = [...document.querySelectorAll<HTMLElement>(".afw-export-choices button")];
       return {
         starts: (window as typeof window & { exportAnimationStarts: number }).exportAnimationStarts,
+        running: buttons.flatMap(button => button.getAnimations()).length,
         opacity: buttons.map((button) => getComputedStyle(button).opacity),
       };
     });
     expect(state.starts).toBe(0);
-    expect(state.opacity).toEqual(["1", "1"]);
+    expect(state.running).toBe(0);
+    expect(state.opacity).toEqual(restingOpacity);
     await expect(download).toBeVisible();
   }
 });

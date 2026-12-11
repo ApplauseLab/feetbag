@@ -4,3 +4,9 @@ coverage/
 test-results/
 playwright-report/
 .DS_Store
+.opencode/
+.opencode-snitch-off
+.env
+.env.*
+!.env.example
+*.tgz

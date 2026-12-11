@@ -1,29 +1,36 @@
-# AWS Hosted Runtime
+# Self-hosted Runtime
 
 Feetbag supports two integration modes:
 
 - Live loader: `@applauselab/feetbag` loads the current hosted runtime for a channel.
 - Pinned runtime: `@applauselab/feetbag/runtime` bundles the runtime into the host app build.
 
-## Default Channel
+## Bring Your Own Host
 
-The loader defaults to:
+Feetbag provides no hosted runtime service. Configure your own HTTPS manifest:
 
 ```text
-https://d468mdgbtgv4w.cloudfront.net/channels/staging.json
+https://feedback.example.com/channels/staging.json
 ```
 
-Use `channel: "prod"` for production; the default remains `staging`. For your own hosting, pass a custom `manifestUrl`. Each manifest points at an immutable runtime bundle:
+Pass this URL as `manifestUrl`. To select production, use `/channels/prod.json`.
+There is no default URL or `channel` loader option. Each manifest points at an immutable runtime bundle:
 
 ```json
 {
   "channel": "staging",
   "version": "<git-sha>",
-  "runtimeUrl": "https://d468mdgbtgv4w.cloudfront.net/releases/<git-sha>/index.js"
+  "runtimeUrl": "https://feedback.example.com/releases/<git-sha>/index.js"
 }
 ```
 
 Updating `channels/staging.json` rolls every live-loader host app forward on the next page load. Repointing it to an older release rolls the widget back without redeploying host apps.
+
+Any HTTPS static host can serve `dist/runtime/index.js` and the manifest. Serve
+JavaScript with a JavaScript content type and cross-origin access for your apps.
+Use absolute runtime URLs in manifests, `no-store` for manifests, and immutable
+cache headers for versioned releases. Publish the release before its manifest.
+The following AWS setup is one reference implementation.
 
 ## Delivery and Privacy Model
 
@@ -56,12 +63,12 @@ policy before adopting this template for another bucket. It does not create or
 replace the bucket, enable public access, or enable S3 website hosting.
 
 ```sh
-aws --profile xheal-staging --region eu-central-1 cloudformation deploy \
+aws --profile YOUR_PROFILE --region eu-central-1 cloudformation deploy \
   --stack-name feetbag-runtime-cdn \
   --template-file aws/runtime-cdn.yaml \
-  --parameter-overrides RuntimeBucket=applauselab-feetbag-runtime-569380617479-eu-central-1
+  --parameter-overrides RuntimeBucket=YOUR_EXISTING_BUCKET
 
-aws --profile xheal-staging --region eu-central-1 cloudformation describe-stacks \
+aws --profile YOUR_PROFILE --region eu-central-1 cloudformation describe-stacks \
   --stack-name feetbag-runtime-cdn --query 'Stacks[0].Outputs'
 ```
 
@@ -76,7 +83,7 @@ hostname needs an ACM certificate in `us-east-1`, a distribution alias, and DNS.
 The AWS deploy script builds the runtime (or accepts an already tested `RUNTIME_FILE`), creates a private S3 bucket if needed, conditionally creates `releases/<git-sha>/index.js`, and writes `channels/<channel>.json`. S3 conditional creation prevents replacement even under concurrent publication. An identical retry is allowed; different bytes for the same SHA fail before channel promotion. `VERSION` must match the checked-out commit. Local builds require committed runtime sources.
 
 ```sh
-AWS_PROFILE=xheal-staging FEETBAG_RUNTIME_BASE_URL=https://YOUR-DISTRIBUTION.cloudfront.net ./scripts/deploy-runtime-aws.sh
+AWS_PROFILE=YOUR_PROFILE FEETBAG_RUNTIME_BUCKET=YOUR_BUCKET FEETBAG_RUNTIME_BASE_URL=https://YOUR-DISTRIBUTION.cloudfront.net ./scripts/deploy-runtime-aws.sh
 ```
 
 Environment variables:
@@ -95,12 +102,21 @@ Environment variables:
 For a quick private staging deployment without CloudFront, run:
 
 ```sh
-AWS_PROFILE=xheal-staging PRESIGN_RUNTIME_URL=true ./scripts/deploy-runtime-aws.sh
+AWS_PROFILE=YOUR_PROFILE FEETBAG_RUNTIME_BUCKET=YOUR_BUCKET PRESIGN_RUNTIME_URL=true ./scripts/deploy-runtime-aws.sh
 ```
 
 The script prints a signed manifest URL. Host apps can pass that URL as `manifestUrl`. This is private and browser-usable, but it expires. For stable no-redeploy usage, put a small host-app backend or CloudFront signer in front of the manifest so the URL can be refreshed without shipping a new host bundle.
 
 The GitHub Actions workflow `Deploy Feetbag Runtime To AWS` uses the same script and expects `AWS_DEPLOY_ROLE_ARN` to be configured as a repository secret. It runs unit/integration tests, typecheck, and Chromium e2e before obtaining AWS credentials. The e2e server builds the runtime; publication uses those exact bytes. CI and deployment pin Bun 1.4.0 for repeatable builds.
+
+Configure `AWS_REGION` and `FEETBAG_RUNTIME_BASE_URL` (and optionally
+`FEETBAG_RUNTIME_BUCKET`) as repository variables. Deployment skips repositories
+without a base URL, so forks do not attempt to publish.
+Restrict the AWS OIDC role's audience to `sts.amazonaws.com` and its subject to
+`repo:YOUR_ORG/YOUR_REPO:ref:refs/heads/main`, rather than a repository wildcard.
+This limits manual deployment to `main` as well; rollback from a different ref
+requires an explicitly authorized release path. Protect `main` and review
+workflow changes before merging them.
 
 Pushes to main publish `staging`. Promote production explicitly with
 `gh workflow run deploy-runtime-aws.yml --ref main -f channel=prod`. Both
@@ -110,7 +126,7 @@ and verifies identical bytes before reusing the release.
 After both channels are promoted, verify the expected merge SHA:
 
 ```sh
-python3 scripts/verify-runtime-host.py https://d468mdgbtgv4w.cloudfront.net <git-sha>
+python3 scripts/verify-runtime-host.py https://feedback.example.com <git-sha>
 ```
 
 This checks both manifests, runtime hashes, CORS/preflight, HEAD requests, cache
@@ -125,11 +141,9 @@ Publication and proxy behavior are tested without AWS access by `python3 -B -m u
 
 ## Legacy Lambda Compatibility
 
-Already installed loaders may still use the legacy proxy URL:
-
-```text
-https://yes6jdo7psprcjve4b4vhpwmgi0hgquo.lambda-url.eu-central-1.on.aws/
-```
+Already installed integrations may still use a Lambda Function URL proxy.
+The compatibility implementation is retained until those integrations migrate.
+New installations should use the static-host setup above.
 
 It serves:
 
@@ -137,12 +151,10 @@ It serves:
 - `/channels/prod.json`
 - `/releases/<version>/index.js`
 
-Both old and new endpoints read the same channel objects. The manifests now
-point at CloudFront releases. Consumers using the old endpoint must allow the
-CloudFront origin in CSP, or temporarily pin an old Lambda runtime URL until
-they can update CSP. New loader source defaults to CloudFront; installed
-packages need an upgrade or explicit CloudFront `manifestUrl` to stop fetching
-manifests through Lambda. Keep the compatibility proxy until consumers migrate.
+When both endpoints read the same channel objects, consumers can migrate by
+setting an explicit CloudFront `manifestUrl` and allowing that origin in CSP.
+Deploy and verify each consumer before retiring the compatibility proxy. Removing
+proxy source from this repository does not migrate deployed apps or remove AWS resources.
 
 For rollback, repoint the channel to a verified older release. To roll back the
 delivery migration itself, restore `FEETBAG_RUNTIME_BASE_URL` to the Lambda URL

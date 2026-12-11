@@ -1,5 +1,4 @@
 const params = new URLSearchParams(location.search);
-const useLocalRuntime = params.get("runtime") === "local";
 const path = location.pathname;
 document.querySelector("[data-home]").hidden = path !== "/";
 document.querySelector("[data-story]").hidden = path !== "/activity";
@@ -110,10 +109,9 @@ document.querySelector("#checkout").addEventListener("click", () => {
   document.querySelector("#checkout-status").textContent = "Checkout is currently unavailable. Your items are saved in your bag.";
 });
 renderBag();
-const { mountFeedbackWidget } = await import(useLocalRuntime ? "/dist/runtime/index.js" : "/dist/index.js");
+const { mountFeedbackWidget } = await import("/dist/runtime/index.js");
 window.feetbagWidget = mountFeedbackWidget({
   projectKey: "feetbag-live-demo",
   environment: "local-demo",
   ...(params.get("theme") ? { theme: params.get("theme") } : {}),
-  ...(useLocalRuntime ? {} : { manifestUrl: "https://d468mdgbtgv4w.cloudfront.net/channels/staging.json" }),
 });

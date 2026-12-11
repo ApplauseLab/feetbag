@@ -4,36 +4,32 @@
 
 # Feetbag
 
-Local-only feedback capture for staging apps. It does not call an API or require auth.
+Local feedback capture for staging apps. Feedback stays in the browser until exported. Live updates load code from your own runtime host; no hosted service is provided.
 
 ## Install
 
-Feetbag is published to GitHub Packages as `@applauselab/feetbag`.
-
-Add the ApplauseLab npm scope to your app's `.npmrc`:
-
-```ini
-@applauselab:registry=https://npm.pkg.github.com
-//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}
-```
-
-Install with your package manager:
+The public npm release is being prepared as `@applauselab/feetbag`. Once published,
+install with any package manager (npm, Yarn, pnpm, or Bun):
 
 ```sh
-bun add @applauselab/feetbag
+npm install @applauselab/feetbag
 ```
 
-GitHub Packages requires an authenticated npm token for private packages. Keep tokens in user or CI config, not in this repo.
+Until publication, clone this repository and run `bun install --frozen-lockfile`
+and `bun run demo` to try it locally. Public npm installs will require no registry token.
 
 ## Usage: Live Updates
 
-The package root is a small loader. Host apps install it once, then Feetbag loads the current hosted runtime from the `staging` channel on each page load. Updating the hosted channel updates every host app without redeploying those apps.
+The package root is a small live loader. Host apps install it once and explicitly
+configure a self-hosted manifest. Updating that manifest updates the widget on
+the next page load without redeploying the host apps. See [Self-hosting](docs/HOSTED-RUNTIME.md).
 
 ```ts
 import { mountFeedbackWidget } from "@applauselab/feetbag";
 
 const feedbackWidget = mountFeedbackWidget({
-  projectKey: "guardiola",
+  projectKey: "my-app",
+  manifestUrl: "https://feedback.example.com/channels/staging.json",
   environment: "staging",
   release: import.meta.env.VITE_APP_VERSION,
 });
@@ -46,31 +42,24 @@ Setting `enabled: false` skips loading entirely. `loadTimeoutMs` (default 8000) 
 
 Fetch-mode module blob URLs are released after import, failure, or cancellation. Native JavaScript module evaluation cannot itself be cancelled: a timed-out module may still execute its top-level code, but the loader will not mount it. Loader changes require updating the installed package; hosted runtime deployment alone does not update the loader.
 
-By default the loader reads:
-
-```text
-https://d468mdgbtgv4w.cloudfront.net/channels/staging.json
-```
-
-You can pin a custom channel manifest or runtime URL per host app:
-
-Production uses `channel: "prod"`. Hosted code is delivered through CloudFront
-from private S3; feedback data stays local. See [AWS hosting](docs/HOSTED-RUNTIME.md)
-for infrastructure setup, deployment, and migration from the legacy Lambda URL.
+There is no default runtime host. Supply `manifestUrl` or `runtimeUrl`; missing
+configuration reports an error through `onLoadError` without making a network
+request. Select a channel through its manifest URL (for example,
+`/channels/prod.json`), not a `channel` option.
 
 ```ts
 mountFeedbackWidget({
-  projectKey: "guardiola",
+  projectKey: "my-app",
   environment: "staging",
-  manifestUrl: "https://d468mdgbtgv4w.cloudfront.net/channels/staging.json",
+  manifestUrl: "https://feedback.example.com/channels/staging.json",
 });
 ```
 
 ```ts
 mountFeedbackWidget({
-  projectKey: "guardiola",
+  projectKey: "my-app",
   environment: "staging",
-  runtimeUrl: "https://d468mdgbtgv4w.cloudfront.net/releases/<git-sha>/index.js",
+  runtimeUrl: "https://feedback.example.com/releases/<git-sha>/index.js",
 });
 ```
 
@@ -78,7 +67,7 @@ For private AWS hosting, pass a signed or app-proxied `manifestUrl`. If the runt
 
 ```ts
 mountFeedbackWidget({
-  projectKey: "guardiola",
+  projectKey: "my-app",
   environment: "staging",
   manifestUrl: "/internal/feetbag/manifest",
   manifestRequestInit: { credentials: "include" },
@@ -94,7 +83,7 @@ Apps that cannot allow remote ESM loading can bundle the runtime directly. This 
 ```ts
 import { mountFeedbackWidget } from "@applauselab/feetbag/runtime";
 
-const feedbackWidget = mountFeedbackWidget({ projectKey: "guardiola", environment: "staging" });
+const feedbackWidget = mountFeedbackWidget({ projectKey: "my-app", environment: "staging" });
 ```
 
 ## Theme
@@ -104,11 +93,11 @@ The widget ships three brand themes. Each pairs a logo set in `assets/brand/` wi
 | Theme | Logo assets | Look |
 | --- | --- | --- |
 | `green-gradient` (default) | `assets/brand/green-gradient/` | Dark-to-green gradient tile, green gradient buttons |
-| `green` | `assets/brand/green/` | ApplauseLab/Yap colours: `#00ff4e` on `#1a1a1a` |
+| `green` | `assets/brand/green/` | Bright green `#00ff4e` on charcoal `#1a1a1a` |
 | `blue` | `assets/brand/` | Navy tile, blue gradient buttons |
 
 ```ts
-mountFeedbackWidget({ projectKey: "guardiola", environment: "staging", theme: "blue" });
+mountFeedbackWidget({ projectKey: "my-app", manifestUrl: "https://feedback.example.com/channels/staging.json", theme: "blue" });
 ```
 
 Change the default for every host app with `DEFAULT_THEME` in `src/widget/theme.ts`. To add a theme, add its tokens to `THEMES` there and its icon to `src/widget/logo.ts`. The demo accepts `?theme=<name>`.
@@ -117,8 +106,8 @@ Change the default for every host app with `DEFAULT_THEME` in `src/widget/theme.
 
 Apps using live updates must allow the hosted runtime origin:
 
-- `connect-src https://d468mdgbtgv4w.cloudfront.net` for manifest and runtime fetches.
-- `script-src https://d468mdgbtgv4w.cloudfront.net` for direct ESM runtime imports.
+- `connect-src https://feedback.example.com` for manifest and runtime fetches (replace with your host).
+- `script-src https://feedback.example.com` for direct ESM runtime imports.
 - `script-src blob:` when using `runtimeLoadMode: "fetch"`.
 - `font-src https://fonts.gstatic.com` to use the Geist sans typeface. Without it, the widget falls back to local sans-serif fonts.
 - `blob:` if the app restricts media or download URLs.
@@ -134,7 +123,8 @@ import { mountFeedbackWidget } from "@applauselab/feetbag";
 export function FeedbackWidget() {
   useEffect(() => {
     const widget = mountFeedbackWidget({
-      projectKey: "guardiola",
+      projectKey: "my-app",
+      manifestUrl: "https://feedback.example.com/channels/staging.json",
       environment: import.meta.env.MODE,
       release: import.meta.env.VITE_APP_VERSION,
     });
@@ -158,7 +148,7 @@ import { mountFeedbackWidget } from "@applauselab/feetbag";
 
 export function FeedbackWidget() {
   useEffect(() => {
-    const widget = mountFeedbackWidget({ projectKey: "guardiola", environment: "staging" });
+    const widget = mountFeedbackWidget({ projectKey: "my-app", environment: "staging", manifestUrl: "https://feedback.example.com/channels/staging.json" });
     return () => widget.unmount();
   }, []);
 
@@ -196,13 +186,13 @@ Browsers do not allow silent screenshots or recordings from arbitrary pages. Vis
 
 ## Development
 
-- Run long-lived local development processes in the `feetbag` tmux session, with `bun run dev:widget` in a window named `widget` and `bun run dev:website` in a window named `website`. Do not run these as detached shell or tool processes.
-- Open `http://localhost:4173/?runtime=local` to use the demo website with the locally built widget. The `website` window serves port `4173`; the `widget` window continuously rebuilds `dist/runtime/index.js`.
+- Run `bun install --frozen-lockfile`, then `bun run demo` and open `http://localhost:4173/`. The demo always uses the locally built runtime.
+- For watch mode, run `bun run dev:widget` and `bun run dev:website` in separate terminals.
 - `bun run test` runs the widget tests with the browser-like test setup.
 - `bun run test:e2e` builds the bundles, serves the demo on port 4317 (override with `E2E_PORT`), and runs the Playwright UI tests in Chromium with fake screen and microphone capture. Run `bun run test:e2e:install` once to download Chromium.
 - `bun run typecheck` runs TypeScript without emitting files.
 - `bun run build` writes the live loader, pinned runtime, and declaration files to `dist/`.
-- `bun publish` publishes to GitHub Packages when authenticated with a token that can write packages.
+- Maintainers publish to public npm separately after reviewing the package contents and release checks.
 - `docs/HOSTED-RUNTIME.md` describes the AWS runtime deployment.
 
 ### Source layout
@@ -226,3 +216,19 @@ Browsers do not allow silent screenshots or recordings from arbitrary pages. Vis
 - `docs/adr/0001-live-loader-and-pinned-runtime.md` records the package/runtime deployment architecture.
 - `docs/PHASES.md` tracks Feetbag phases and extraction readiness.
 - `docs/BACKLOG.md` tracks product backlog and deferred ideas.
+
+## Migration from the private package
+
+Keep the live-loader import. Add an explicit `manifestUrl` for your existing
+runtime host before upgrading; replace `channel: "prod"` with that channel's
+complete URL. The hosted runtime and its automatic update behavior remain yours
+to operate. Existing installed loaders keep their previous behavior until upgraded.
+
+When moving to npmjs, remove any `@applauselab:registry=https://npm.pkg.github.com`
+mapping only if no other packages depend on it, then update the package and
+lockfile. Do not remove authentication still required by other private packages.
+
+## Licence
+
+[MIT](LICENSE). Third-party code and demo assets retain their own licences; see
+[third-party notices](THIRD_PARTY_NOTICES.md) and [demo photography](demo/images/README.md).

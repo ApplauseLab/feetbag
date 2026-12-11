@@ -14,7 +14,6 @@ export type {
 } from "./index";
 
 export interface LiveFeedbackWidgetConfig extends FeedbackWidgetConfig {
-  readonly channel?: string;
   readonly manifestUrl?: string;
   readonly manifestRequestInit?: RequestInit;
   readonly runtimeUrl?: string;
@@ -32,9 +31,6 @@ interface RuntimeManifest {
 interface FeetbagRuntimeModule {
   readonly mountFeedbackWidget: (config: FeedbackWidgetConfig) => MountedFeedbackWidget;
 }
-
-const defaultChannel = "staging";
-const defaultManifestBaseUrl = "https://d468mdgbtgv4w.cloudfront.net/channels";
 
 export function mountFeedbackWidget(config: LiveFeedbackWidgetConfig): MountedFeedbackWidget {
   if (config.enabled === false) return { unmount: () => undefined };
@@ -100,10 +96,12 @@ async function runtimeBlobUrl(runtimeUrl: string, config: LiveFeedbackWidgetConf
 }
 
 async function fetchManifest(config: LiveFeedbackWidgetConfig, signal: AbortSignal): Promise<RuntimeManifest> {
+  const manifestUrl = config.manifestUrl;
+  if (!manifestUrl?.trim()) throw new Error("Feetbag live loading requires manifestUrl or runtimeUrl pointing to your own host");
   if (typeof fetch !== "function") throw new Error("Feetbag live loading requires fetch");
 
   return withRequestSignal(signal, { cache: "no-store", ...config.manifestRequestInit }, async (init) => {
-    const response = await fetch(config.manifestUrl ?? defaultManifestUrl(config.channel), init);
+    const response = await fetch(manifestUrl, init);
     if (!response.ok) throw new Error(`Feetbag manifest request failed: ${response.status}`);
     const manifest = await response.json() as Partial<RuntimeManifest>;
     if (!manifest.version || !manifest.runtimeUrl) throw new Error("Feetbag manifest is missing version or runtimeUrl");
@@ -139,8 +137,4 @@ function abortable<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
     else signal.addEventListener("abort", abort, { once: true });
     operation.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
   });
-}
-
-function defaultManifestUrl(channel = defaultChannel) {
-  return `${defaultManifestBaseUrl}/${encodeURIComponent(channel)}.json`;
 }

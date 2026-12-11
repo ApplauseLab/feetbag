@@ -2,7 +2,10 @@
   "name": "@applauselab/feetbag",
   "version": "0.1.0",
   "description": "Local-only feedback capture widget for staging apps.",
-  "license": "UNLICENSED",
+  "license": "MIT",
+  "homepage": "https://github.com/ApplauseLab/feetbag#readme",
+  "bugs": "https://github.com/ApplauseLab/feetbag/issues",
+  "keywords": ["feedback", "screenshots", "screen-recording", "self-hosted"],
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/loader.d.ts",
@@ -18,18 +21,21 @@
   },
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "repository": {
     "type": "git",
-    "url": "git+ssh://git@github.com/ApplauseLab/feetbag.git"
+    "url": "git+https://github.com/ApplauseLab/feetbag.git"
   },
   "publishConfig": {
-    "registry": "https://npm.pkg.github.com"
+    "registry": "https://registry.npmjs.org",
+    "access": "public"
   },
   "scripts": {
     "clean": "rm -rf dist",
-    "build": "bun run clean && bun build ./src/loader.ts --outfile ./dist/index.js --target browser --format esm && bun build ./src/index.ts --outfile ./dist/runtime/index.js --target browser --format esm && tsc --project tsconfig.build.json",
+    "build": "bun run clean && bun build ./src/loader.ts --outfile ./dist/index.js --target browser --format esm && bun build ./src/index.ts --outfile ./dist/runtime/index.js --target browser --format esm && tsc --project tsconfig.build.json && bun run ./scripts/add-runtime-notices.ts",
     "dev:widget": "bun build ./src/index.ts --outfile ./dist/runtime/index.js --target browser --format esm --watch",
     "dev:website": "bun --watch run ./demo/server.ts",
     "demo": "bun run build && bun run ./demo/server.ts",
@@ -44,7 +50,6 @@
     "@types/bun": "latest",
     "bun-types": "^1.3.13",
     "fake-indexeddb": "^6.2.5",
-    "gsap": "^3.13.0",
     "happy-dom": "^20.9.0",
     "typescript": "^5.5.0"
   },

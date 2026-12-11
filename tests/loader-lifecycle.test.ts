@@ -30,11 +30,21 @@ it("does no work when disabled", async () => {
   expect(errors).toEqual([]);
 });
 
+it("reports missing hosting configuration without making a network request", async () => {
+  let fetches = 0;
+  globalThis.fetch = (async () => { fetches++; throw new Error("must not fetch"); }) as unknown as typeof fetch;
+  for (const manifestUrl of [undefined, "", "  "]) {
+    const error = await new Promise<unknown>(resolve => mount({ projectKey: "unconfigured", manifestUrl, onLoadError: resolve }));
+    expect((error as Error).message).toContain("requires manifestUrl or runtimeUrl");
+  }
+  expect(fetches).toBe(0);
+});
+
 it("aborts a pending manifest on unmount without reporting an error", async () => {
   let signal: AbortSignal | undefined;
   globalThis.fetch = ((_url, init) => { signal = init?.signal ?? undefined; return new Promise(() => {}); }) as typeof fetch;
   const errors: unknown[] = [];
-  const widget = mount({ projectKey: "disposed", onLoadError: error => errors.push(error) });
+  const widget = mount({ projectKey: "disposed", manifestUrl: "https://example.test/manifest", onLoadError: error => errors.push(error) });
   widget.unmount();
   await tick();
   expect(signal?.aborted).toBe(true);
@@ -57,7 +67,7 @@ it("applies the timeout to runtime fetching even when a caller signal is supplie
 it("honors caller cancellation without letting its signal mask unmount", async () => {
   const caller = new AbortController();
   globalThis.fetch = (() => new Promise(() => {})) as unknown as typeof fetch;
-  const pending = new Promise<unknown>(resolve => mount({ projectKey: "caller", manifestRequestInit: { signal: caller.signal }, onLoadError: resolve }));
+  const pending = new Promise<unknown>(resolve => mount({ projectKey: "caller", manifestUrl: "https://example.test/manifest", manifestRequestInit: { signal: caller.signal }, onLoadError: resolve }));
   caller.abort(new DOMException("Caller cancelled", "AbortError"));
   expect((await pending as DOMException).message).toBe("Caller cancelled");
 });

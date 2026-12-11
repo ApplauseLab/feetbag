@@ -27,7 +27,7 @@ if [[ "$VERSION" != "$(git rev-parse HEAD)" ]]; then
   exit 1
 fi
 if [[ -z "${RUNTIME_FILE:-}" ]]; then
-  git diff --quiet HEAD -- src package.json bun.lock scripts || { echo "Commit runtime changes before publication." >&2; exit 1; }
+  git diff --quiet HEAD -- src package.json bun.lock scripts LICENSE THIRD_PARTY_NOTICES.md || { echo "Commit runtime changes before publication." >&2; exit 1; }
   bun run build
 fi
 RUNTIME_FILE="${RUNTIME_FILE:-dist/runtime/index.js}"
