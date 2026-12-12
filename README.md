@@ -21,10 +21,9 @@ and `bun run demo` to try it locally. Public npm installs will require no regist
 ### Package support
 
 The package is ESM-only and browser-only. Its TypeScript declarations are verified
-with `moduleResolution: "Bundler"` (Vite, Next.js, Bun, esbuild, webpack).
-**`moduleResolution: "NodeNext"`/`"Node16"` is not supported yet**: the emitted
-declarations use extensionless relative imports, which those modes reject.
-Use `"Bundler"` in the project that imports Feetbag until this is fixed.
+with `moduleResolution: "Bundler"`, `"NodeNext"` and `"Node16"`, with library
+checking enabled. These resolution modes do not make the browser runtime usable
+in Node.js.
 Notable changes are listed in the [changelog](CHANGELOG.md).
 
 ## Usage: Live Updates

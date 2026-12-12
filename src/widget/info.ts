@@ -1,4 +1,4 @@
-import { node } from "./dom";
+import { node } from "./dom.js";
 
 export function widgetInfo() {
   const help = document.createElement("a");

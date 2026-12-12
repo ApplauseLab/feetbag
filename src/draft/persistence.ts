@@ -1,5 +1,5 @@
-import { FeedbackDraftClosedError, FeedbackDraftConflictError, openFeedbackDraft, type FeedbackDraftIdentity, type FeedbackDraftStore } from "../draft-store";
-import type { FeedbackDraft } from "./items";
+import { FeedbackDraftClosedError, FeedbackDraftConflictError, openFeedbackDraft, type FeedbackDraftIdentity, type FeedbackDraftStore } from "../draft-store.js";
+import type { FeedbackDraft } from "./items.js";
 
 const UPGRADED_ELSEWHERE = "Feedback storage was updated by another page. Keep this page open and export before reloading.";
 const upgradedElsewhere = (cause: unknown) => cause instanceof FeedbackDraftClosedError && cause.versionChanged;

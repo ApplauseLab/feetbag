@@ -1,4 +1,4 @@
-import type { FeedbackPageContext, FeedbackReportPayload } from "./types";
+import type { FeedbackPageContext, FeedbackReportPayload } from "./types.js";
 
 export function inferEnvironment() {
   const host = window.location.hostname;

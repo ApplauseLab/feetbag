@@ -10,6 +10,11 @@ hosts when the runtime channel they load is promoted. Pinned-runtime hosts
 
 ### Package (loader + pinned runtime; needs a host upgrade)
 
+- Fixed: declarations resolve in Bundler, NodeNext and Node16 mode with library
+  checking enabled; these are all enforced by the packed-package test.
+- Changed: Lucide is build-time only; consumers install no runtime dependencies.
+- Removed: historical built-loader fixtures and their compatibility matrix;
+  verification targets the current loader and runtime only.
 - Changed: the package targets public npm and is licensed under MIT; the pinned
   runtime bundle embeds the licence and third-party notices.
 - Changed: the live loader requires an explicit `manifestUrl` or `runtimeUrl`.

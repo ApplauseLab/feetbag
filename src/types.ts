@@ -1,4 +1,4 @@
-import type { FeedbackWidgetThemeName } from "./widget/theme";
+import type { FeedbackWidgetThemeName } from "./widget/theme.js";
 
 export type FeedbackType = "bug" | "ux_feedback" | "feature_request" | "question";
 export type FeedbackPriority = "high" | "medium" | "low";

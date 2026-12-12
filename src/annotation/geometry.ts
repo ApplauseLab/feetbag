@@ -1,4 +1,4 @@
-import type { ScreenshotAnnotation } from "../types";
+import type { ScreenshotAnnotation } from "../types.js";
 
 export type ResizeHandle = "nw" | "ne" | "se" | "sw";
 

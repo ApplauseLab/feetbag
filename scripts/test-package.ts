@@ -99,11 +99,11 @@ Object.assign(window, { feetbagWidget: widget, feedbackPriority: priority });
 `,
 };
 
-function consumerTsconfig(moduleResolution: "Bundler" | "NodeNext") {
+function consumerTsconfig(moduleResolution: "Bundler" | "NodeNext" | "Node16") {
   return {
     compilerOptions: {
       target: "ES2022",
-      module: moduleResolution === "NodeNext" ? "NodeNext" : "ESNext",
+      module: moduleResolution === "Bundler" ? "ESNext" : moduleResolution,
       moduleResolution,
       lib: ["ES2022", "DOM", "DOM.Iterable"],
       types: [],
@@ -115,38 +115,10 @@ function consumerTsconfig(moduleResolution: "Bundler" | "NodeNext") {
   };
 }
 
-async function typecheckCommand(consumer: string, moduleResolution: "Bundler" | "NodeNext") {
+async function typecheckCommand(consumer: string, moduleResolution: "Bundler" | "NodeNext" | "Node16") {
   const config = join(consumer, `tsconfig.${moduleResolution.toLowerCase()}.json`);
   await writeFile(config, JSON.stringify(consumerTsconfig(moduleResolution), null, 2));
   return [tsc, "--project", config];
-}
-
-// Known limitation: emitted declarations use extensionless relative imports
-// (src/ imports omit extensions), which NodeNext rejects with TS2834/TS2835 in the
-// package declarations. The only accepted consequence is TS2353 on the consumer's
-// LiveFeedbackWidgetConfig literal, whose unresolved base type drops projectKey.
-// Anything else (another code, another file, a tsc crash) fails the check.
-const nodeNextLimitation = /^node_modules\/@applauselab\/feetbag\/dist\/(?:index|loader)\.d\.ts\(\d+,\d+\): error (TS2834|TS2835): Relative import paths need explicit file extensions/;
-const nodeNextConsequence = /^(?:.*\/)?src\/loader-entry\.ts\(\d+,\d+\): error (TS2353): .*'LiveFeedbackWidgetConfig'\.$/;
-
-async function probeNodeNext(consumer: string) {
-  const command = await typecheckCommand(consumer, "NodeNext");
-  const { output, code } = await spawn(command, consumer);
-  if (code === 0) {
-    console.log("✓ type-check both entries (moduleResolution NodeNext) - now passes; make it a hard gate in scripts/test-package.ts");
-    return;
-  }
-  const lines = output.split("\n").map(line => line.trim()).filter(Boolean);
-  const codes = new Set<string>();
-  const unexpected = lines.filter(line => {
-    const match = nodeNextLimitation.exec(line) ?? nodeNextConsequence.exec(line);
-    if (match) codes.add(match[1]!);
-    return !match;
-  });
-  if (code !== 2 || unexpected.length || !(codes.has("TS2834") || codes.has("TS2835"))) {
-    fail(`NodeNext type-check failed beyond the known extensionless-import limitation (tsc exit ${code}).\n${unexpected.length ? unexpected.join("\n") : output}`.trimEnd());
-  }
-  console.log(`⚠ type-check (moduleResolution NodeNext) fails only with the known extensionless-import limitation (${[...codes].sort().join(", ")}); see README "Package support"`);
 }
 
 async function smokeBrowser(consumer: string, installed: string) {
@@ -238,13 +210,21 @@ async function main() {
       await mkdir(join(consumer, "src"), { recursive: true });
       await writeFile(join(consumer, "package.json"), JSON.stringify({ name: "feetbag-consumer", private: true, type: "module" }, null, 2));
       await run([process.execPath, "add", tarball], consumer);
+      const installedManifest = JSON.parse(await readFile(join(installed, "package.json"), "utf8"));
+      if (Object.keys(installedManifest.dependencies ?? {}).length) {
+        fail("The browser bundles must be self-contained; the packed package must not require runtime dependencies.");
+      }
       for (const [name, source] of Object.entries(consumerSources)) await writeFile(join(consumer, "src", name), source);
     });
 
     await step("type-check both entries (moduleResolution Bundler, skipLibCheck false)", async () => {
       await run(await typecheckCommand(consumer, "Bundler"), consumer);
     });
-    await probeNodeNext(consumer);
+    for (const resolution of ["NodeNext", "Node16"] as const) {
+      await step(`type-check both entries (moduleResolution ${resolution}, skipLibCheck false)`, async () => {
+        await run(await typecheckCommand(consumer, resolution), consumer);
+      });
+    }
 
     await step("bundle both entries for the browser", async () => {
       await run([process.execPath, "build", "src/loader-entry.ts", "src/runtime-entry.ts", "--outdir", "out", "--target", "browser", "--format", "esm"], consumer);

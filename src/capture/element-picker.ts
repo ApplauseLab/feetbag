@@ -1,5 +1,5 @@
-import type { FeedbackSelectedElement } from "../types";
-import { applyTheme, type FeedbackWidgetThemeName } from "../widget/theme";
+import type { FeedbackSelectedElement } from "../types.js";
+import { applyTheme, type FeedbackWidgetThemeName } from "../widget/theme.js";
 
 interface ElementPickerOptions {
   readonly theme?: FeedbackWidgetThemeName;

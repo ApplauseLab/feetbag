@@ -1,7 +1,7 @@
-import type { FeedbackElementComment, FeedbackReportPayload, FeedbackSelectedElement } from "../types";
-import type { RecordingState, ScreenshotState } from "../draft/items";
-import type { ZipFileEntry } from "./zip";
-import { imageExtension } from "./naming";
+import type { FeedbackElementComment, FeedbackReportPayload, FeedbackSelectedElement } from "../types.js";
+import type { RecordingState, ScreenshotState } from "../draft/items.js";
+import type { ZipFileEntry } from "./zip.js";
+import { imageExtension } from "./naming.js";
 
 export interface FeedbackExportSnapshot {
   readonly payload: FeedbackReportPayload;

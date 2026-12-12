@@ -1,5 +1,5 @@
-import type { FeedbackWidgetConfig, MountedFeedbackWidget } from "./index";
-import { feetbagRuntimeProtocol } from "./protocol";
+import type { FeedbackWidgetConfig, MountedFeedbackWidget } from "./index.js";
+import { feetbagRuntimeProtocol } from "./protocol.js";
 
 export type {
   FeedbackElementComment,
@@ -12,7 +12,7 @@ export type {
   FeedbackWidgetThemeName,
   MountedFeedbackWidget,
   ScreenshotAnnotation,
-} from "./index";
+} from "./index.js";
 
 export interface LiveFeedbackWidgetConfig extends FeedbackWidgetConfig {
   readonly manifestUrl?: string;

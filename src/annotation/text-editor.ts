@@ -1,4 +1,4 @@
-import { TEXT_BASE_FONT_SIZE, textAnnotationGeometry } from "./geometry";
+import { TEXT_BASE_FONT_SIZE, textAnnotationGeometry } from "./geometry.js";
 
 export interface InlineTextEditor {
   readonly element: HTMLTextAreaElement;

@@ -1,4 +1,4 @@
-import { mediaStreamFromTracks, stopStreams, tracksByKind, type FeedbackDisplayMediaOptions } from "../capture/streams";
+import { mediaStreamFromTracks, stopStreams, tracksByKind, type FeedbackDisplayMediaOptions } from "../capture/streams.js";
 
 export const RECORDING_CAPTURE_OPTIONS: FeedbackDisplayMediaOptions = {
   video: { displaySurface: "window" },

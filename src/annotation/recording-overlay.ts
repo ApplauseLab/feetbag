@@ -1,9 +1,9 @@
-import { observePageNavigation } from "../page-navigation";
-import { applyTheme, type FeedbackWidgetThemeName } from "../widget/theme";
-import type { FeedbackPageContext } from "../types";
-import { pageContext, samePage } from "../page-context";
-import { clamp, formatDuration, iconButton, iconTextButton, isEditableEventTarget, node, shieldWidgetEvents } from "../widget/dom";
-import { cancelRecordingFrame, requestRecordingFrame } from "../widget/frames";
+import { observePageNavigation } from "../page-navigation.js";
+import { applyTheme, type FeedbackWidgetThemeName } from "../widget/theme.js";
+import type { FeedbackPageContext } from "../types.js";
+import { pageContext, samePage } from "../page-context.js";
+import { clamp, formatDuration, iconButton, iconTextButton, isEditableEventTarget, node, shieldWidgetEvents } from "../widget/dom.js";
+import { cancelRecordingFrame, requestRecordingFrame } from "../widget/frames.js";
 import {
   arrowIcon,
   circleIcon,
@@ -17,8 +17,8 @@ import {
   stopIcon,
   textIcon,
   undoIcon,
-} from "../widget/icons";
-import { createAnnotationCanvas, type AnnotationDocument, type AnnotationTool } from "./canvas";
+} from "../widget/icons.js";
+import { createAnnotationCanvas, type AnnotationDocument, type AnnotationTool } from "./canvas.js";
 
 export interface RecordingAnnotationOverlay {
   readonly width: number;
