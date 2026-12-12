@@ -90,29 +90,48 @@ The AWS deploy script builds the runtime (or accepts an already tested `RUNTIME_
 
 #### Delivery verification and automatic restoration
 
-Before overwriting the channel manifest, the script saves the current manifest
-as a restore point. If it cannot read it for any reason other than a missing
-key, the channel is left unchanged and the run fails. After writing the new
-manifest, it runs `scripts/verify-runtime-host.py` against
-`FEETBAG_RUNTIME_BASE_URL` for that channel with `--expected-sha256` set to the
-SHA-256 of the exact file it published (or, in promote-only mode, downloaded).
-This proves that the public origin serves the tested bytes, not merely that S3
-accepted them. The verifier also checks manifest content, CORS, HEAD, preflight,
-cache headers and missing-release responses, retrying briefly for propagation.
+Verification runs `scripts/verify-runtime-host.py` against
+`FEETBAG_RUNTIME_BASE_URL` in two phases, both with `--expected-sha256` set to
+the SHA-256 of the exact file the script published (or, in promote-only mode,
+downloaded). This proves the public origin serves the tested bytes, not merely
+that S3 accepted them. Each phase retries briefly for propagation.
 
-If verification fails, the script writes the saved manifest back and exits
-non-zero with `Restored the previous manifest`. A failed run therefore leaves:
+1. **Release, before promotion** (`--release-only`): bytes, `text/javascript`
+   content type, immutable caching, CORS, HEAD, and a 403/404 for a missing
+   release, at `releases/<VERSION>/index.js`. On failure the run stops and the
+   channel is untouched.
+2. **Channel, after promotion**: manifest content, `no-store`, CORS and
+   preflight, and the release again through the manifest.
 
-- the new immutable release object (never deleted; harmless while unreferenced);
-- the channel pointing at its previous release, or, when the channel had no
-  previous manifest, still at the unverified release (reported explicitly);
-- a non-zero exit and a summary row stating the outcome.
+Before writing the new manifest, the script saves the current one as a restore
+point. If it cannot read it for any reason other than `NoSuchKey`, the channel
+is left unchanged and the run fails. If the promotion write fails, its
+CloudFront invalidation fails, the channel phase fails, or the run receives
+`SIGINT`/`SIGTERM` after the write, the script writes the saved manifest back
+and exits non-zero. Every outcome is stated on stderr and in the summary:
+
+- `Restored the previous manifest (<sha>)`: the channel is back on the release
+  that was live before; the new immutable release object remains (never deleted;
+  harmless while unreferenced).
+- Restored, but the restore's invalidation failed: the manifest object is
+  restored; cached copies may serve the new version until they expire.
+- No previous manifest, or the previous manifest already pointed at the same
+  `VERSION` (a re-run or same-SHA promotion): nothing is restored and the
+  channel **remains on this unverified release**. Promote a known-good SHA.
+- Restoring failed: the channel may still point at the unverified release.
 
 Restoration runs inside the same invocation, so in Actions it stays within the
-per-channel mutex. Presigned deployments have no public base URL and skip
-verification with a notice. Each run prints a Markdown summary (channel,
-version, artifact SHA-256, mode, verification outcome) and appends it to
-`$GITHUB_STEP_SUMMARY` when set.
+per-channel mutex. It ignores further `SIGINT`/`SIGTERM` until it finishes, but a
+`SIGKILL` (for example after Actions' cancellation grace period) cannot be
+handled. The restore write is unconditional: it would overwrite a manual change
+made to the same manifest outside the mutex during the run, so run manual
+promotions through the workflow. Presigned deployments have no public base URL
+and skip verification with a notice. Each run prints a Markdown summary
+(channel, version, artifact SHA-256, mode, verification outcome) and appends it
+to `$GITHUB_STEP_SUMMARY` when set. With `$GITHUB_OUTPUT` set, it also writes
+`promoted=true|false` (true only after a verified or deliberately unverified
+promotion) and `previous_version` (the restore point's version, empty if none
+or if equal to `VERSION`).
 
 #### Promote-only: production promotion and rollback
 
@@ -143,6 +162,19 @@ Environment variables:
 - `SKIP_DELIVERY_VERIFICATION=true`, skips verification (and the workflow smoke test). Use only to bootstrap before the CloudFront origin serves the bucket.
 - `RUNTIME_VERIFIER`, verifier command (word-split), default `python3 scripts/verify-runtime-host.py`. Tests substitute a fake.
 
+`CHANNEL` must match `^[a-z0-9][a-z0-9-]*$`; it is validated before any AWS call.
+
+#### Deploy role permissions
+
+- `s3:ListBucket` on the bucket. Without it S3 answers a missing manifest with
+  `AccessDenied` instead of `NoSuchKey`, so the first promotion of a new channel
+  is refused (safely, channel unchanged).
+- `s3:GetObject` and `s3:PutObject` on `channels/*` and `releases/*`.
+- `cloudfront:CreateInvalidation` on the distribution, only if
+  `CLOUDFRONT_DISTRIBUTION_ID` is configured.
+- The publish path also uses `s3:CreateBucket`, `s3:PutBucketPublicAccessBlock`
+  and `s3:PutBucketCORS` (bucket bootstrap); promote-only does not.
+
 For a quick private staging deployment without CloudFront, run:
 
 ```sh
@@ -165,8 +197,16 @@ FEETBAG_SMOKE_MANIFEST_URL=https://feedback.example.com/channels/staging.json \
   bunx playwright test --config tests/smoke/playwright.config.ts
 ```
 
-The smoke test runs after verification; a smoke failure fails the workflow but
-does not restore the manifest (the verifier already proved the served bytes).
+The smoke test runs only when the deploy step reports `promoted=true`, so a
+stale automatic run never smoke-tests (or rolls back) another run's release. If
+the smoke test fails and `previous_version` is set, the workflow reruns the
+script with `PROMOTE_ONLY=true VERSION=<previous_version>`, which verifies the
+older release before and after repointing, and records the rollback in the job
+summary. The job still fails. If there is no different previous version, the
+summary states that the channel is left on the failing release. A rollback
+needs the previous manifest's `version` to be a full git SHA; otherwise, or if
+the rollback's own verification fails (which restores the failing release as
+its previous manifest), the summary reports the rollback as failed.
 
 Configure `AWS_REGION` and `FEETBAG_RUNTIME_BASE_URL` (and optionally
 `FEETBAG_RUNTIME_BUCKET` and `SKIP_DELIVERY_VERIFICATION`) as repository variables. Deployment skips repositories
@@ -194,6 +234,8 @@ To check both channels serve the same release manually (read-only):
 ```sh
 python3 scripts/verify-runtime-host.py https://feedback.example.com <git-sha> staging prod \
   [--expected-sha256 <hex>] [--retries 5 --retry-delay 6]
+# Or only the immutable release object, without any manifest:
+python3 scripts/verify-runtime-host.py https://feedback.example.com <git-sha> --release-only
 ```
 
 Deployments serialize per channel without cancelling an active publisher. Because Actions does not guarantee queue order, automatic runs check the current main SHA immediately before channel promotion. A stale run may create its immutable release, but cannot move the channel backwards.

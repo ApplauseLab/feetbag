@@ -51,6 +51,7 @@ jobs:
           role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION || 'eu-central-1' }}
       - name: Deploy runtime
+        id: deploy
         env:
           CHANNEL: ${{ github.event.inputs.channel || 'staging' }}
           VERSION: ${{ inputs.version || github.sha }}
@@ -65,10 +66,38 @@ jobs:
           SKIP_DELIVERY_VERIFICATION: ${{ vars.SKIP_DELIVERY_VERIFICATION || 'false' }}
           CLOUDFRONT_DISTRIBUTION_ID: ${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}
         run: ./scripts/deploy-runtime-aws.sh
+      # Stale runs report promoted=false, so they never smoke-test (or roll back) another release.
       - name: Smoke test hosted runtime in Chromium
-        if: ${{ vars.PRESIGN_RUNTIME_URL != 'true' && vars.SKIP_DELIVERY_VERIFICATION != 'true' }}
+        id: smoke
+        if: ${{ steps.deploy.outputs.promoted == 'true' && vars.PRESIGN_RUNTIME_URL != 'true' && vars.SKIP_DELIVERY_VERIFICATION != 'true' }}
         env:
           CI: 'true'
           CHANNEL: ${{ github.event.inputs.channel || 'staging' }}
           FEETBAG_RUNTIME_BASE_URL: ${{ vars.FEETBAG_RUNTIME_BASE_URL }}
         run: FEETBAG_SMOKE_MANIFEST_URL="${FEETBAG_RUNTIME_BASE_URL%/}/channels/${CHANNEL}.json" bunx playwright test --config tests/smoke/playwright.config.ts
+      # The job stays failed; this only moves live apps back to the previously verified release.
+      - name: Roll back channel after failed smoke test
+        if: ${{ failure() && steps.smoke.conclusion == 'failure' && steps.deploy.outputs.previous_version != '' }}
+        env:
+          CHANNEL: ${{ github.event.inputs.channel || 'staging' }}
+          VERSION: ${{ steps.deploy.outputs.previous_version }}
+          FAILED_VERSION: ${{ inputs.version || github.sha }}
+          PROMOTE_ONLY: 'true'
+          AWS_REGION: ${{ vars.AWS_REGION || 'eu-central-1' }}
+          FEETBAG_RUNTIME_BUCKET: ${{ vars.FEETBAG_RUNTIME_BUCKET }}
+          FEETBAG_RUNTIME_BASE_URL: ${{ vars.FEETBAG_RUNTIME_BASE_URL }}
+          PRESIGN_RUNTIME_URL: 'false'
+          CLOUDFRONT_DISTRIBUTION_ID: ${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}
+        run: |
+          if ./scripts/deploy-runtime-aws.sh; then
+            echo "**Smoke test FAILED for \`${FAILED_VERSION}\`; rolled \`${CHANNEL}\` back to verified \`${VERSION}\`.**" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "**Smoke test FAILED for \`${FAILED_VERSION}\` and rollback of \`${CHANNEL}\` to \`${VERSION}\` FAILED; check the channel now.**" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+      - name: Report failed smoke test without rollback target
+        if: ${{ failure() && steps.smoke.conclusion == 'failure' && steps.deploy.outputs.previous_version == '' }}
+        env:
+          CHANNEL: ${{ github.event.inputs.channel || 'staging' }}
+          FAILED_VERSION: ${{ inputs.version || github.sha }}
+        run: echo "**Smoke test FAILED for \`${FAILED_VERSION}\`; no different previous release, so \`${CHANNEL}\` is LEFT ON THE FAILING RELEASE. Promote a known-good SHA.**" >> "$GITHUB_STEP_SUMMARY"
