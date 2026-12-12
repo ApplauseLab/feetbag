@@ -55,7 +55,8 @@ it("refuses a runtime exporting an unsupported protocol through the load-error p
   const error = await new Promise<unknown>(resolve => mount({ projectKey: "future", runtimeUrl, onLoadError: resolve }));
   expect(error).toBeInstanceOf(FeetbagRuntimeIncompatibleError);
   expect(error).toMatchObject({ name: "FeetbagRuntimeIncompatibleError", runtimeProtocol: 2, supportedProtocols: [1] });
-  expect((error as Error).message).toContain(runtimeUrl);
+  expect((error as FeetbagRuntimeIncompatibleError).source).toBe(runtimeUrl);
+  expect((error as Error).message).toContain("Feetbag runtime protocol 2 from file: is not supported");
   expect((error as Error).message).toContain("Upgrade @applauselab/feetbag");
   expect(warn).toHaveBeenCalledWith("Feetbag failed to load", error);
   for (let i = 0; i < 5; i++) await tick();
@@ -84,6 +85,54 @@ it("refuses an unsupported manifest protocol before requesting the runtime", asy
     expect((error as FeetbagRuntimeIncompatibleError).runtimeProtocol).toBe(2);
     expect((error as Error).message).toContain("https://example.test/channels/next.json");
     expect(requested).toEqual(["https://example.test/channels/next.json"]);
+    expect(loaded()).toBeUndefined();
+  }
+});
+
+it("keeps presigned query strings out of the message but exposes the full source", async () => {
+  const manifestUrl = "https://cdn.test/channels/next.json?X-Amz-Credential=AKIA&X-Amz-Signature=secret";
+  globalThis.fetch = manifestFetch({ version: "sha", runtimeUrl: fixture("future-protocol-runtime.mjs"), protocol: 2 }, []);
+  const error = await new Promise<unknown>(resolve => mount({ projectKey: "presigned", manifestUrl, onLoadError: resolve })) as FeetbagRuntimeIncompatibleError;
+  expect(error.source).toBe(manifestUrl);
+  expect(error.message).toContain("from https://cdn.test/channels/next.json is not supported");
+  expect(error.message).not.toContain("X-Amz");
+  expect(error.message).not.toContain("secret");
+});
+
+it("shows only the scheme of a data: runtime URL and truncates long paths", async () => {
+  const runtimeUrl = `data:text/javascript,export const feetbagRuntimeProtocol = 2;//${"x".repeat(2_000_000)}`;
+  globalThis.fetch = (async () => new Response("// future fixture")) as unknown as typeof fetch;
+  URL.createObjectURL = () => fixture("future-protocol-runtime.mjs");
+  URL.revokeObjectURL = () => undefined;
+  const error = await new Promise<unknown>(resolve => mount({ projectKey: "data-url", runtimeUrl, runtimeLoadMode: "fetch", onLoadError: resolve })) as FeetbagRuntimeIncompatibleError;
+  expect(error.source).toBe(runtimeUrl);
+  expect(error.message).toContain("from data: is not supported");
+  expect(error.message.length).toBeLessThan(400);
+
+  const long = new FeetbagRuntimeIncompatibleError(2, `https://cdn.test/${"a".repeat(1000)}.js?token=secret`);
+  expect(long.message).toContain(`https://cdn.test/${"a".repeat(100)}`);
+  expect(long.message).toContain("…");
+  expect(long.message.length).toBeLessThan(500);
+  expect(long.message).not.toContain("token");
+});
+
+it("gives each error a frozen copy of the supported protocols", async () => {
+  const load = () => new Promise<unknown>(resolve => mount({ projectKey: "frozen", runtimeUrl: fixture("future-protocol-runtime.mjs"), onLoadError: resolve })) as Promise<FeetbagRuntimeIncompatibleError>;
+  const first = await load();
+  expect(Object.isFrozen(first.supportedProtocols)).toBe(true);
+  expect(() => (first.supportedProtocols as number[]).push(2)).toThrow(TypeError);
+  const second = await load();
+  expect(second.supportedProtocols).not.toBe(first.supportedProtocols);
+  expect(second.supportedProtocols).toEqual([1]);
+  expect(loaded()).toBeUndefined();
+});
+
+it("treats only a missing export as legacy and names non-number protocols unambiguously", async () => {
+  for (const [name, runtimeProtocol, shown] of [["null", null, "protocol null from"], ["string", "1", 'protocol "1" from']] as const) {
+    const error = await new Promise<unknown>(resolve => mount({ projectKey: name, runtimeUrl: fixture(`${name}-protocol-runtime.mjs`), onLoadError: resolve }));
+    expect(error).toBeInstanceOf(FeetbagRuntimeIncompatibleError);
+    expect((error as FeetbagRuntimeIncompatibleError).runtimeProtocol).toBe(runtimeProtocol);
+    expect((error as Error).message).toContain(shown);
     expect(loaded()).toBeUndefined();
   }
 });

@@ -35,16 +35,25 @@ interface FeetbagRuntimeModule {
   readonly feetbagRuntimeProtocol?: unknown;
 }
 
-const supportedProtocols: readonly number[] = [feetbagRuntimeProtocol];
+const supportedProtocols: readonly number[] = Object.freeze([feetbagRuntimeProtocol]);
 
 /** The selected runtime implements a loader contract this installed package cannot drive. */
 export class FeetbagRuntimeIncompatibleError extends Error {
   override readonly name = "FeetbagRuntimeIncompatibleError";
-  readonly supportedProtocols = supportedProtocols;
+  readonly supportedProtocols: readonly number[] = Object.freeze([...supportedProtocols]);
 
-  constructor(readonly runtimeProtocol: unknown, source: string) {
-    super(`Feetbag runtime protocol ${String(runtimeProtocol)} from ${source} is not supported by this loader (supports ${supportedProtocols.join(", ")}). Upgrade @applauselab/feetbag, or point manifestUrl/runtimeUrl at a channel that serves a compatible runtime.`);
+  /** `source` is the full manifest/runtime URL; the message carries only a redacted form. */
+  constructor(readonly runtimeProtocol: unknown, readonly source: string) {
+    super(`Feetbag runtime protocol ${typeof runtimeProtocol === "string" ? JSON.stringify(runtimeProtocol) : String(runtimeProtocol)} from ${redactedSource(source)} is not supported by this loader (supports ${supportedProtocols.join(", ")}). Upgrade @applauselab/feetbag, or point manifestUrl/runtimeUrl at a channel that serves a compatible runtime.`);
   }
+}
+
+// Sources may be presigned (credentials in the query) or multi-megabyte data: URLs.
+function redactedSource(source: string) {
+  let url: URL | undefined;
+  try { url = new URL(source, globalThis.location?.href); } catch { /* keep the unparsed path below */ }
+  const shown = !url ? source.split(/[?#]/)[0]! : /^https?:$/.test(url.protocol) ? url.origin + url.pathname : url.protocol;
+  return shown.length > 200 ? `${shown.slice(0, 200)}…` : shown;
 }
 
 export function mountFeedbackWidget(config: LiveFeedbackWidgetConfig): MountedFeedbackWidget {
@@ -88,7 +97,7 @@ async function loadRuntime(config: LiveFeedbackWidgetConfig, signal: AbortSignal
     // Native import cannot be cancelled, but a timed-out/disposed load must never mount later.
     const runtime = await abortable(import(/* @vite-ignore */ importUrl), signal) as Partial<FeetbagRuntimeModule>;
     // Runtimes published before the export existed implement protocol 1.
-    assertSupportedProtocol(runtime.feetbagRuntimeProtocol ?? 1, runtimeUrl);
+    assertSupportedProtocol(runtime.feetbagRuntimeProtocol === undefined ? 1 : runtime.feetbagRuntimeProtocol, runtimeUrl);
     if (typeof runtime.mountFeedbackWidget !== "function") throw new Error(`Feetbag runtime is missing mountFeedbackWidget: ${runtimeUrl}`);
     return runtime as FeetbagRuntimeModule;
   } finally {

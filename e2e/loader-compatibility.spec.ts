@@ -1,11 +1,16 @@
 import { expect, test, type Page } from "@playwright/test";
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 // Installed loaders are not updated by runtime promotion, so every frozen published
 // loader must keep mounting the candidate runtime this build would publish.
-const frozenDirectory = "tests/fixtures/loaders";
+const frozenDirectory = fileURLToPath(new URL("../tests/fixtures/loaders/", import.meta.url));
+const frozenFiles = readdirSync(frozenDirectory).filter(file => file.endsWith(".js")).sort();
+// A moved or renamed fixture must fail collection rather than silently test only the current loader.
+const missingFrozen = ["loader-14e72bc.js", "loader-3cd5fa5.js"].filter(file => !frozenFiles.includes(file));
+if (missingFrozen.length) throw new Error(`Frozen loader fixtures missing from ${frozenDirectory}: ${missingFrozen.join(", ")}`);
 const loaders = [
-  ...readdirSync(frozenDirectory).filter(file => file.endsWith(".js")).sort().map(file => ({ name: file, url: `/frozen-loaders/${file}` })),
+  ...frozenFiles.map(file => ({ name: file, url: `/frozen-loaders/${file}` })),
   { name: "current loader", url: "/dist/index.js" },
 ];
 const candidateRuntime = "/dist/runtime/index.js";
@@ -13,7 +18,7 @@ const candidateRuntime = "/dist/runtime/index.js";
 test.beforeEach(async ({ page }) => {
   await page.route("**/loader-probe", route => route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Loader compatibility probe</title>" }));
   await page.route("**/frozen-loaders/*.js", route => route.fulfill({
-    contentType: "text/javascript", path: `${frozenDirectory}/${new URL(route.request().url()).pathname.split("/").pop()}`,
+    contentType: "text/javascript", path: `${frozenDirectory}${new URL(route.request().url()).pathname.split("/").pop()}`,
   }));
   await page.goto("/loader-probe");
 });
@@ -60,6 +65,29 @@ for (const loader of loaders) {
     }
   }
 }
+
+test("loader-14e72bc.js mounts the candidate runtime through its built-in default channel", async ({ page, baseURL }) => {
+  const source = readFileSync(`${frozenDirectory}loader-14e72bc.js`, "utf8");
+  const base = source.match(/defaultManifestBaseUrl = "([^"]+)"/)?.[1], channel = source.match(/defaultChannel = "([^"]+)"/)?.[1];
+  expect(base && channel, "default channel constants in loader-14e72bc.js").toBeTruthy();
+  const defaultManifestUrl = `${base}/${channel}.json`;
+  const requests = trackRequests(page, baseURL!);
+  const runtimeUrl = new URL(candidateRuntime, baseURL).href;
+  // Routed: the real default host is never contacted.
+  await page.route(defaultManifestUrl, route => route.fulfill({
+    headers: { "content-type": "application/json", "access-control-allow-origin": "*" },
+    body: JSON.stringify({ channel, version: "candidate", runtimeUrl }),
+  }));
+  await mountThrough(page, "/frozen-loaders/loader-14e72bc.js", { projectKey: "default-channel" });
+
+  await expect(page.locator(".afw-trigger")).toBeVisible();
+  expect(await page.evaluate("window.loadErrors.map(String)")).toEqual([]);
+  await page.evaluate("window.widget.unmount()");
+  await expect(page.locator(".afw-trigger")).toHaveCount(0);
+  expect(requests.runtime).toEqual([runtimeUrl]);
+  expect(requests.offOrigin).toEqual([defaultManifestUrl]);
+  expect(requests.warnings).toEqual([]);
+});
 
 for (const runtimeLoadMode of ["import", "fetch"] as const) {
   test(`the current loader refuses a runtime declaring an unsupported protocol in ${runtimeLoadMode} mode`, async ({ page }) => {

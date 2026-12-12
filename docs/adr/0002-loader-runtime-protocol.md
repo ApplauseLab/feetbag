@@ -59,9 +59,13 @@ Old channels keep serving protocol-1 runtimes.
 
 ### Compatibility Fixtures
 
-`tests/fixtures/loaders/` holds the built loader of every published package
-version, with provenance. `e2e/loader-compatibility.spec.ts` mounts the candidate
-runtime through each of them before publication. Frozen loaders are never edited.
+`tests/fixtures/loaders/` holds built loaders frozen from earlier source commits,
+with provenance. No package version had been published when the first ones were
+frozen, so they are source snapshots standing in for loaders hosts may have built.
+From the first published package version onward, the built loader of every
+published version is added. `e2e/loader-compatibility.spec.ts` mounts the
+candidate runtime through each of them before publication. Frozen loaders are
+never edited.
 
 ### Support Window
 
