@@ -24,8 +24,8 @@ The host learns `mountFeedbackWidget(config): MountedFeedbackWidget`, then calls
 | `widget/mount.ts` | Panel/editor text, expansion, DOM media views, selection UI, screenshot operation lifetime | Committed collection mutation, attachment URL release, persisted snapshots, removal Undo data |
 | `widget/theme.ts` | Theme token sets scoped by `data-afw-theme` on independently mounted surfaces | Global class-substring token overrides between widgets |
 | `draft/model.ts` | Committed items, mutation rules, active media IDs, frozen owned metadata, removal Undo, attachment URLs | URL reachability across live/undo state, partial hydration cleanup, stale screenshot replacement |
-| `draft/persistence.ts` | Hydration/save ordering, edit version, storage-error/conflict messages, successful-clear callback ordering | Whether hydration can overwrite an early edit or a completed clear can erase a later edit |
-| `draft-store.ts` | IndexedDB schema, active-session lookup, per-key write queue, optimistic revisions/tombstones | IndexedDB transactions and inter-widget lost-update detection |
+| `draft/persistence.ts` | Hydration/save ordering, edit version, storage-error/conflict messages, successful-clear callback ordering, store release on dispose | Whether hydration can overwrite an early edit or a completed clear can erase a later edit |
+| `draft-store.ts` | IndexedDB schema, connection lifetime, active-session lookup, per-key write queue, optimistic revisions/tombstones | IndexedDB transactions, inter-widget lost-update detection, connections blocking upgrades |
 | `recording/session.ts` | Recording phases, acquired streams, audio mixer, recorder, toolbar/overlay, result identity, cleanup | Provisional-resource unwinding or late recorder events |
 | `capture/screen-capture.ts` | Shared still-capture acquisition with owner tokens and fresh-frame waiting | Reusing or releasing a screenshot stream across mounts |
 | `annotation/canvas.ts` | Tools, pointer ownership, gesture previews, committed annotations, selection, text editor, annotation Undo | Gesture lifecycle and manipulation history |
@@ -61,6 +61,9 @@ Annotation ink is content, not a theme token.
 5. Clear resets live state in the successful storage callback, after the edit-version
    check. Concurrent edits or storage conflicts preserve feedback. Editor resets
    happen in that same turn. Export does not clear a draft.
+6. Disposal closes the store after its started saves settle, including an early
+   edit saved after disposal during hydration. A `versionchange` closes the
+   connection at once; later saves warn while the live draft stays exportable.
 
 Unfinished textarea values belong to the view, not committed persistence. Render
 preserves active textarea focus/selection/scroll. Undo expiry removes its banner
@@ -106,7 +109,7 @@ separate from runtime promotion.
 | Screenshot acquisition/notes/text/geometry | `tests/widget-screenshot-*.test.ts` |
 | Recording lifecycle/controls/gestures/coordinates/navigation/selection | `tests/widget-recording-*.test.ts` |
 | Cross-artifact export integration | `tests/widget-export.test.ts` |
-| Shared harnesses | `tests/harness/{widget,canvas,screenshot,export,recording,wait}.ts` |
+| Shared harnesses | `tests/harness/{widget,canvas,screenshot,export,recording,wait,indexeddb}.ts` |
 | Editor preservation/late composition | `tests/editor-lifecycle.test.ts` |
 | Committed model, storage ordering/conflicts | `tests/draft-model.test.ts`, `tests/draft-persistence.test.ts`, `tests/draft-store.test.ts` |
 | Annotation mechanics, recording session | `tests/annotation-*.test.ts`, `tests/recording-session.test.ts` |

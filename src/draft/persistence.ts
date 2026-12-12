@@ -1,5 +1,8 @@
-import { FeedbackDraftConflictError, openFeedbackDraft, type FeedbackDraftIdentity, type FeedbackDraftStore } from "../draft-store";
+import { FeedbackDraftClosedError, FeedbackDraftConflictError, openFeedbackDraft, type FeedbackDraftIdentity, type FeedbackDraftStore } from "../draft-store";
 import type { FeedbackDraft } from "./items";
+
+const UPGRADED_ELSEWHERE = "Feedback storage was updated by another page. Keep this page open and export before reloading.";
+const upgradedElsewhere = (cause: unknown) => cause instanceof FeedbackDraftClosedError && cause.versionChanged;
 
 /** Owns hydration/save ordering and conflict handling for one mounted draft. */
 export function createDraftPersistence(options: {
@@ -32,14 +35,17 @@ export function createDraftPersistence(options: {
       if (disposed || error) return;
       error = cause instanceof FeedbackDraftConflictError
         ? "This feedback draft changed in another widget or tab. Your feedback is still here; export it before reopening."
-        : "Feedback could not be saved in this browser. Keep this page open and export before leaving.";
+        : upgradedElsewhere(cause)
+          ? UPGRADED_ELSEWHERE
+          : "Feedback could not be saved in this browser. Keep this page open and export before leaving.";
       options.onChange();
     });
   }
 
   async function hydrate() {
+    let opened: FeedbackDraftStore<FeedbackDraft> | null = null;
     try {
-      const opened = await openFeedbackDraft<FeedbackDraft>(options.identity);
+      opened = await openFeedbackDraft<FeedbackDraft>(options.identity);
       const draft = await opened.load();
       if (disposed) {
         if (changedDuringHydration) await opened.save(options.snapshot());
@@ -51,6 +57,8 @@ export function createDraftPersistence(options: {
       if (disposed) return;
       error = "Feedback storage is unavailable. Keep this page open and export before leaving.";
     } finally {
+      // Disposed or failed hydration never hands the store over; close() waits for its early save.
+      if (opened !== store) void opened?.close();
       if (!disposed) {
         hydrating = false;
         if (changedDuringHydration) writeSnapshot();
@@ -79,13 +87,17 @@ export function createDraftPersistence(options: {
         if (disposed) return false;
         error = cause instanceof FeedbackDraftConflictError
           ? "This feedback draft changed in another widget or tab. Reopen before clearing it; your feedback is still here."
-          : "Feedback could not be cleared from browser storage.";
+          : upgradedElsewhere(cause)
+            ? UPGRADED_ELSEWHERE
+            : "Feedback could not be cleared from browser storage.";
         options.onChange();
         return false;
       }
     },
     dispose() {
       disposed = true;
+      // Queued saves settle before the connection is released.
+      void store?.close();
     },
   };
 }

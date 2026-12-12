@@ -5,6 +5,8 @@ import { waitUntil } from "./harness/wait";
 import { exportPackage, exportPayload, textFile, unzip } from "./harness/export";
 import { installRecordingHarness } from "./harness/recording";
 import { openFeedbackDraft } from "../src/draft-store";
+import type { FeedbackDraft } from "../src/draft/items";
+import { trackConnections, upgradeDraftDatabase } from "./harness/indexeddb";
 
 describe("widget draft", () => {
   it("restores a session draft across routes and keeps capture-page attribution", async () => {
@@ -142,6 +144,49 @@ describe("widget draft", () => {
       "Locally retained first comment.",
       "Locally retained after conflict.",
     ]);
+    widget.unmount();
+  });
+
+  it("persists a comment committed just before unmount and releases storage across remounts", async () => {
+    const connections = trackConnections();
+    const target = document.body.appendChild(document.createElement("button"));
+    target.textContent = "Remount target";
+    const first = mountFeedbackWidget({ projectKey: "remount-storage", environment: "staging" });
+    clickButton("Feetbag");
+    clickButton("Add element");
+    target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    setValue("#feedback-element-comment", "Saved while unmounting.");
+    clickButton("Add comment");
+    first.unmount();
+    for (let cycle = 0; cycle < 3; cycle += 1) mountFeedbackWidget({ projectKey: "remount-storage", environment: "staging" }).unmount();
+    await waitUntil(() => connections.opened() === 4 && connections.open() === 0);
+
+    const stored = await openFeedbackDraft<FeedbackDraft>({ origin: window.location.origin, projectKey: "remount-storage", environment: "staging", reviewSessionId: "review-1" });
+    expect((await stored.load())?.elementComments[0]?.comments).toEqual(["Saved while unmounting."]);
+    await stored.close();
+    expect(await upgradeDraftDatabase()).toBe("upgraded");
+  });
+
+  it("warns after an upgrade elsewhere closes storage and still exports the live draft", async () => {
+    const target = document.body.appendChild(document.createElement("button"));
+    target.textContent = "Upgrade target";
+    const widget = mountFeedbackWidget({ projectKey: "upgraded-storage", environment: "staging" });
+    clickButton("Feetbag");
+    clickButton("Add element");
+    target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    setValue("#feedback-element-comment", "Kept before upgrade.");
+    clickButton("Add comment");
+    const concurrent = await openFeedbackDraft<FeedbackDraft>({ origin: window.location.origin, projectKey: "upgraded-storage", environment: "staging", reviewSessionId: "review-1" });
+    expect((await concurrent.load())?.elementComments[0]?.comments).toEqual(["Kept before upgrade."]);
+    await concurrent.close();
+    expect(await upgradeDraftDatabase()).toBe("upgraded");
+
+    clickButton("Add comment");
+    setValue("#feedback-new-comment-0", "Kept after upgrade.");
+    clickButton("Add comment");
+    await waitUntil(() => document.body.textContent?.includes("Feedback storage was updated by another page") ?? false);
+    const payload = await exportPayload();
+    expect(payload.elementComments[0].comments).toEqual(["Kept before upgrade.", "Kept after upgrade."]);
     widget.unmount();
   });
 

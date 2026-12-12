@@ -1,5 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { FeedbackDraftConflictError, openFeedbackDraft } from "../src/draft-store";
+import { FeedbackDraftClosedError, FeedbackDraftConflictError, openFeedbackDraft } from "../src/draft-store";
+import { trackConnections, upgradeDraftDatabase } from "./harness/indexeddb";
+import { waitUntil } from "./harness/wait";
 
 const identity = {
   origin: "https://staging.example.test",
@@ -139,7 +141,134 @@ describe("openFeedbackDraft", () => {
       if (descriptor) Object.defineProperty(globalThis, "indexedDB", descriptor);
     }
   });
+
+  it("persists a save queued before close, then refuses later operations", async () => {
+    const connections = trackConnections();
+    const store = await openFeedbackDraft<{ note: string }>(identity);
+    const saving = store.save({ note: "queued before close" });
+    const closing = store.close();
+    expect(store.close()).toBe(closing);
+    await expect(store.save({ note: "after close" })).rejects.toThrow("Feedback storage is closed.");
+    await saving;
+    await closing;
+    expect(connections.open()).toBe(0);
+    await expect(store.load()).rejects.toBeInstanceOf(FeedbackDraftClosedError);
+    await expect(store.clear()).rejects.toThrow("Feedback storage is closed.");
+
+    const reopened = await openFeedbackDraft<{ note: string }>(identity);
+    expect(await reopened.load()).toEqual({ note: "queued before close" });
+  });
+
+  it("leaves no connection able to block an upgrade after repeated open and close", async () => {
+    const connections = trackConnections();
+    for (let cycle = 0; cycle < 3; cycle += 1) {
+      const store = await openFeedbackDraft<{ note: string }>(identity);
+      await store.save({ note: `cycle ${cycle}` });
+      await store.close();
+    }
+    expect(connections.opened()).toBe(3);
+    expect(connections.open()).toBe(0);
+    expect(await upgradeDraftDatabase()).toBe("upgraded");
+  });
+
+  it("yields a live connection to an upgrade and rejects later saves as version-changed", async () => {
+    const store = await openFeedbackDraft<{ note: string }>(identity);
+    await store.save({ note: "before upgrade" });
+    expect(await upgradeDraftDatabase()).toBe("upgraded");
+    await expect(store.save({ note: "after upgrade" })).rejects.toMatchObject({ name: "FeedbackDraftClosedError", versionChanged: true });
+    await expect(store.close()).resolves.toBeUndefined();
+  });
+
+  it("yields to an upgrade requested while the active draft is still resolving", async () => {
+    const connections = trackConnections();
+    const tracked = indexedDB;
+    let upgrade = null as Promise<"upgraded" | "blocked"> | null;
+    Object.assign(globalThis, { indexedDB: { open: (name: string, version?: number) => {
+      const request = tracked.open(name, version);
+      request.addEventListener("success", () => { upgrade = upgradeDraftDatabase(connections.factory); });
+      return request;
+    } } });
+    const saving = openFeedbackDraft<{ note: string }>(identity).then((store) => store.save({ note: "after upgrade" }));
+    await expect(saving).rejects.toMatchObject({ name: "FeedbackDraftClosedError", versionChanged: true });
+    expect(await upgrade).toBe("upgraded");
+    expect(connections.open()).toBe(0);
+  });
+
+  it("closes a connection that opens after its blocked request was rejected", async () => {
+    const connections = trackConnections();
+    const tracked = indexedDB;
+    Object.assign(globalThis, { indexedDB: { open: (name: string, version?: number) => {
+      const request = tracked.open(name, version);
+      queueMicrotask(() => request.onblocked?.call(request, new Event("blocked") as IDBVersionChangeEvent));
+      return request;
+    } } });
+    await expect(openFeedbackDraft(identity)).rejects.toThrow("Feedback storage upgrade was blocked.");
+    await waitUntil(() => connections.opened() === 1);
+    expect(connections.open()).toBe(0);
+    expect(await upgradeDraftDatabase(connections.factory)).toBe("upgraded");
+  });
+
+  it("closes its connection when the active draft cannot be resolved", async () => {
+    await new Promise<void>((resolve, reject) => {
+      const request = indexedDB.open("feetbag-feedback", 1);
+      request.onupgradeneeded = () => request.result.createObjectStore("drafts");
+      request.onsuccess = () => {
+        request.result.close();
+        resolve();
+      };
+      request.onerror = () => reject(request.error);
+    });
+    const connections = trackConnections();
+    await expect(openFeedbackDraft(identity)).rejects.toThrow();
+    expect(connections.opened()).toBe(1);
+    expect(connections.open()).toBe(0);
+  });
+
+  it("reads and rewrites the exact version-1 stored record shape", async () => {
+    const namespace = JSON.stringify([identity.origin, identity.projectKey, identity.environment]);
+    const key = JSON.stringify([namespace, "ad-hoc:fixture"]);
+    const database = await openDatabase();
+    await putStoredValues(database, [
+      ["activeDrafts", namespace, { id: "ad-hoc:fixture", reviewSessionId: null }],
+      ["drafts", key, { schemaVersion: 1, reviewSessionId: null, deleted: false, value: { note: "fixture" }, revision: 3 }],
+    ]);
+
+    const store = await openFeedbackDraft<{ note: string }>({ ...identity, reviewSessionId: null });
+    expect(store.reviewSessionId).toBeNull();
+    expect(await store.load()).toEqual({ note: "fixture" });
+    await store.save({ note: "saved" });
+    expect(await getStoredValue<unknown>(database, "drafts", key)).toStrictEqual({ schemaVersion: 1, reviewSessionId: null, deleted: false, value: { note: "saved" }, revision: 4 });
+    await store.clear();
+    expect(await getStoredValue<unknown>(database, "drafts", key)).toStrictEqual({ schemaVersion: 1, reviewSessionId: null, deleted: true, value: undefined, revision: 5 });
+    expect(await getStoredValue<unknown>(database, "activeDrafts", namespace)).toStrictEqual({ id: "ad-hoc:fixture", reviewSessionId: null });
+    expect(await getStoredKeys(database, "activeDrafts")).toEqual([namespace]);
+    expect(await getStoredKeys(database, "drafts")).toEqual([key]);
+  });
+
+  it("ignores an unknown schema version on load but overwrites it at the next revision", async () => {
+    const namespace = JSON.stringify([identity.origin, identity.projectKey, identity.environment]);
+    const key = JSON.stringify([namespace, `session:${identity.reviewSessionId}`]);
+    const database = await openDatabase();
+    await putStoredValues(database, [["drafts", key, { schemaVersion: 2, reviewSessionId: identity.reviewSessionId, revision: 7, value: { future: true } }]]);
+
+    const store = await openFeedbackDraft<{ note: string }>(identity);
+    const stale = await openFeedbackDraft<{ note: string }>(identity);
+    expect(await store.load()).toBeNull();
+    expect(await stale.load()).toBeNull();
+    await store.save({ note: "current" });
+    expect(await getStoredValue<unknown>(database, "drafts", key)).toStrictEqual({ schemaVersion: 1, reviewSessionId: identity.reviewSessionId, deleted: false, value: { note: "current" }, revision: 8 });
+    await expect(stale.save({ note: "stale" })).rejects.toBeInstanceOf(FeedbackDraftConflictError);
+  });
 });
+
+function putStoredValues(database: IDBDatabase, records: Array<[string, IDBValidKey, unknown]>) {
+  return new Promise<void>((resolve, reject) => {
+    const transaction = database.transaction([...new Set(records.map(([storeName]) => storeName))], "readwrite");
+    for (const [storeName, key, value] of records) transaction.objectStore(storeName).put(value, key);
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error);
+  });
+}
 
 function openDatabase() {
   return new Promise<IDBDatabase>((resolve, reject) => {
