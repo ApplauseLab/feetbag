@@ -2,7 +2,7 @@ import { describe, expect, it, jest } from "bun:test";
 import { mountFeedbackWidget } from "../src/index";
 import { clickButton, clickNthButton, feedbackItemCount, hasButton, openRecording, setValue } from "./harness/widget";
 import { waitUntil } from "./harness/wait";
-import { exportPackage, exportPayload, textFile, unzip } from "./harness/export";
+import { exportPackage, exportPayload, textFile } from "./harness/export";
 import { installRecordingHarness } from "./harness/recording";
 import { openFeedbackDraft } from "../src/draft-store";
 
