@@ -1,4 +1,4 @@
-import type { FeedbackExportSnapshot } from "./package";
+import type { FeedbackExportSnapshot } from "./package.js";
 
 export function feedbackNaming({ payload }: FeedbackExportSnapshot) {
   const domain = new URL(payload.url).hostname;

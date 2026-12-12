@@ -1,6 +1,6 @@
-import type { ScreenshotAnnotation } from "../types";
-import { canvasToBlob, imageFromBlob } from "../capture/image";
-import { annotationBounds, TEXT_BASE_FONT_SIZE } from "./geometry";
+import type { ScreenshotAnnotation } from "../types.js";
+import { canvasToBlob, imageFromBlob } from "../capture/image.js";
+import { annotationBounds, TEXT_BASE_FONT_SIZE } from "./geometry.js";
 
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, width: number, height: number, radius: number) {
   ctx.beginPath();

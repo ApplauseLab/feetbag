@@ -1,7 +1,7 @@
-import type { FeedbackScreenshotCapture } from "../types";
-import { hasLiveVideoTrack, tracksByKind, type FeedbackDisplayMediaOptions } from "./streams";
-import { promiseWithAbort, throwIfAborted } from "./abort";
-import { canvasToBlob } from "./image";
+import type { FeedbackScreenshotCapture } from "../types.js";
+import { hasLiveVideoTrack, tracksByKind, type FeedbackDisplayMediaOptions } from "./streams.js";
+import { promiseWithAbort, throwIfAborted } from "./abort.js";
+import { canvasToBlob } from "./image.js";
 
 const SCREENSHOT_CAPTURE_OPTIONS: FeedbackDisplayMediaOptions = {
   video: { displaySurface: "browser" },

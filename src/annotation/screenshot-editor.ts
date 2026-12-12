@@ -1,9 +1,9 @@
-import type { FeedbackScreenshotCapture, ScreenshotAnnotation } from "../types";
-import { button, iconButton, iconTextButton, node } from "../widget/dom";
-import { arrowIcon, checkIcon, circleIcon, cursorIcon, pencilIcon, rectangleIcon, textIcon, undoIcon } from "../widget/icons";
-import { createAnnotationCanvas, type AnnotationTool } from "./canvas";
-import { eventPointToImagePoint } from "./render";
-import { applyTheme, type FeedbackWidgetThemeName } from "../widget/theme";
+import type { FeedbackScreenshotCapture, ScreenshotAnnotation } from "../types.js";
+import { button, iconButton, iconTextButton, node } from "../widget/dom.js";
+import { arrowIcon, checkIcon, circleIcon, cursorIcon, pencilIcon, rectangleIcon, textIcon, undoIcon } from "../widget/icons.js";
+import { createAnnotationCanvas, type AnnotationTool } from "./canvas.js";
+import { eventPointToImagePoint } from "./render.js";
+import { applyTheme, type FeedbackWidgetThemeName } from "../widget/theme.js";
 
 export function annotateCaptureOnPage(capture: FeedbackScreenshotCapture, initialAnnotations: readonly ScreenshotAnnotation[] = [], signal?: AbortSignal, theme?: FeedbackWidgetThemeName): Promise<ScreenshotAnnotation[] | null> {
   return new Promise((resolve) => {

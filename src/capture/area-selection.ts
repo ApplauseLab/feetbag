@@ -1,8 +1,8 @@
-import type { FeedbackScreenshotCapture, ViewportSelectionRect } from "../types";
-import { node } from "../widget/dom";
-import { applyTheme, type FeedbackWidgetThemeName } from "../widget/theme";
-import { promiseWithAbort } from "./abort";
-import { canvasToBlob, imageFromBlob } from "./image";
+import type { FeedbackScreenshotCapture, ViewportSelectionRect } from "../types.js";
+import { node } from "../widget/dom.js";
+import { applyTheme, type FeedbackWidgetThemeName } from "../widget/theme.js";
+import { promiseWithAbort } from "./abort.js";
+import { canvasToBlob, imageFromBlob } from "./image.js";
 
 export async function selectScreenshotArea(capture: FeedbackScreenshotCapture, signal?: AbortSignal, theme?: FeedbackWidgetThemeName): Promise<ViewportSelectionRect | null> {
   let source: HTMLImageElement;

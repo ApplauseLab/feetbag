@@ -1,8 +1,8 @@
-import type { FeedbackPageContext } from "../types";
-import type { FeedbackWidgetThemeName } from "../widget/theme";
-import { pageContext } from "../page-context";
-import { stopStreams, tracksByKind } from "../capture/streams";
-import { createRecordingAnnotationOverlay, type RecordingAnnotationOverlay } from "../annotation/recording-overlay";
+import type { FeedbackPageContext } from "../types.js";
+import type { FeedbackWidgetThemeName } from "../widget/theme.js";
+import { pageContext } from "../page-context.js";
+import { stopStreams, tracksByKind } from "../capture/streams.js";
+import { createRecordingAnnotationOverlay, type RecordingAnnotationOverlay } from "../annotation/recording-overlay.js";
 import {
   authoritativeRecordingMimeType,
   clearRecorderHandlers,
@@ -15,7 +15,7 @@ import {
   safelyDisconnect,
   selectRecordingFormat,
   type RecordingOutput,
-} from "./media";
+} from "./media.js";
 
 /** A finished screen recording and what is known about how it was captured. */
 export interface Recording {

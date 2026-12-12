@@ -1,4 +1,4 @@
-import type { ScreenshotAnnotation } from "../types";
+import type { ScreenshotAnnotation } from "../types.js";
 import {
   annotationId,
   boxAnnotation,
@@ -13,9 +13,9 @@ import {
   TEXT_BASE_FONT_SIZE,
   textAnnotationGeometry,
   type ResizeHandle,
-} from "./geometry";
-import { renderAnnotation, renderSelection } from "./render";
-import { createInlineTextEditor, type InlineTextEditor } from "./text-editor";
+} from "./geometry.js";
+import { renderAnnotation, renderSelection } from "./render.js";
+import { createInlineTextEditor, type InlineTextEditor } from "./text-editor.js";
 
 type Point = { readonly x: number; readonly y: number };
 type TextAnnotation = Extract<ScreenshotAnnotation, { kind: "text" }>;

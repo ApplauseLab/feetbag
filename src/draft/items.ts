@@ -1,5 +1,5 @@
-import type { FeedbackElementComment, FeedbackPageContext, FeedbackSelectedElement, ScreenshotAnnotation, ViewportSelectionRect } from "../types";
-import { samePage } from "../page-context";
+import type { FeedbackElementComment, FeedbackPageContext, FeedbackSelectedElement, ScreenshotAnnotation, ViewportSelectionRect } from "../types.js";
+import { samePage } from "../page-context.js";
 
 export interface RecordingState {
   readonly id: string;

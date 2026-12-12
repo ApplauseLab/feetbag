@@ -1,22 +1,22 @@
-import { feetbagLogo } from "./logo";
-import { applyTheme, resolveTheme, themeCss } from "./theme";
-import { createOwnedFeedbackDraft, type DraftRemoval } from "../draft/model";
+import { feetbagLogo } from "./logo.js";
+import { applyTheme, resolveTheme, themeCss } from "./theme.js";
+import { createOwnedFeedbackDraft, type DraftRemoval } from "../draft/model.js";
 import type {
   FeedbackElementComment,
   FeedbackPageContext,
   FeedbackSelectedElement,
   FeedbackWidgetConfig,
   MountedFeedbackWidget,
-} from "../types";
-import { browserMetadata, inferEnvironment, pageContext, samePage } from "../page-context";
+} from "../types.js";
+import { browserMetadata, inferEnvironment, pageContext, samePage } from "../page-context.js";
 import {
   elementDisplayName,
   sameElement,
   type PersistedRecordingState,
   type RecordingState,
   type ScreenshotState,
-} from "../draft/items";
-import { styles } from "./styles";
+} from "../draft/items.js";
+import { styles } from "./styles.js";
 import {
   actionIconButton,
   animateIn,
@@ -29,7 +29,7 @@ import {
   shieldWidgetEvents,
   showFullTextWhenTruncated,
   textarea,
-} from "./dom";
+} from "./dom.js";
 import {
   backIcon,
   chevronIcon,
@@ -45,15 +45,15 @@ import {
   selectionIcon,
   stopIcon,
   trashIcon,
-} from "./icons";
-import { createScreenshotOperations, type ScreenshotCaptureMode } from "../capture/screenshot-operation";
-import { startElementPicker } from "../capture/element-picker";
-import { recordingSupported, startRecordingSession, type RecordingSession } from "../recording/session";
-import { createZip } from "../export/zip";
-import { feedbackNaming, imageExtension } from "../export/naming";
-import { feedbackExportActions } from "./share";
-import { widgetInfo } from "./info";
-import { createFeedbackExport, type FeedbackExportSnapshot } from "../export/package";
+} from "./icons.js";
+import { createScreenshotOperations, type ScreenshotCaptureMode } from "../capture/screenshot-operation.js";
+import { startElementPicker } from "../capture/element-picker.js";
+import { recordingSupported, startRecordingSession, type RecordingSession } from "../recording/session.js";
+import { createZip } from "../export/zip.js";
+import { feedbackNaming, imageExtension } from "../export/naming.js";
+import { feedbackExportActions } from "./share.js";
+import { widgetInfo } from "./info.js";
+import { createFeedbackExport, type FeedbackExportSnapshot } from "../export/package.js";
 
 type ExpandedItem =
   | { readonly kind: "screenshot" | "recording"; readonly id: string }

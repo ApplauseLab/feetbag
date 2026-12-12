@@ -1,12 +1,12 @@
-import type { FeedbackScreenshotCapture, ScreenshotAnnotation, ViewportSelectionRect } from "../types";
-import type { PersistedScreenshotState, ScreenshotState } from "../draft/items";
-import type { FeedbackWidgetThemeName } from "../widget/theme";
-import { pageContext } from "../page-context";
-import { waitForVisualUpdate } from "../widget/frames";
-import { captureScreenStill, releaseSharedScreenCapture } from "./screen-capture";
-import { cropScreenshotCapture, selectScreenshotArea } from "./area-selection";
-import { composeScreenshotBlob } from "../annotation/render";
-import { annotateCaptureOnPage } from "../annotation/screenshot-editor";
+import type { FeedbackScreenshotCapture, ScreenshotAnnotation, ViewportSelectionRect } from "../types.js";
+import type { PersistedScreenshotState, ScreenshotState } from "../draft/items.js";
+import type { FeedbackWidgetThemeName } from "../widget/theme.js";
+import { pageContext } from "../page-context.js";
+import { waitForVisualUpdate } from "../widget/frames.js";
+import { captureScreenStill, releaseSharedScreenCapture } from "./screen-capture.js";
+import { cropScreenshotCapture, selectScreenshotArea } from "./area-selection.js";
+import { composeScreenshotBlob } from "../annotation/render.js";
+import { annotateCaptureOnPage } from "../annotation/screenshot-editor.js";
 
 export type ScreenshotCaptureMode = "full" | "selection";
 

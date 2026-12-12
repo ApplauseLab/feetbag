@@ -1,4 +1,4 @@
-export type { FeedbackWidgetThemeName } from "./widget/theme";
+export type { FeedbackWidgetThemeName } from "./widget/theme.js";
 export type {
   FeedbackType,
   FeedbackPriority,
@@ -10,6 +10,6 @@ export type {
   FeedbackReportPayload,
   MountedFeedbackWidget,
   ScreenshotAnnotation,
-} from "./types";
-export { mountFeedbackWidget } from "./widget/mount";
-export { feetbagRuntimeProtocol } from "./protocol";
+} from "./types.js";
+export { mountFeedbackWidget } from "./widget/mount.js";
+export { feetbagRuntimeProtocol } from "./protocol.js";

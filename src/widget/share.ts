@@ -1,7 +1,7 @@
-import type { FeedbackExportSnapshot } from "../export/package";
-import { createZip, ZipLimitError } from "../export/zip";
-import { feedbackNaming } from "../export/naming";
-import { button, downloadBlob, node } from "./dom";
+import type { FeedbackExportSnapshot } from "../export/package.js";
+import { createZip, ZipLimitError } from "../export/zip.js";
+import { feedbackNaming } from "../export/naming.js";
+import { button, downloadBlob, node } from "./dom.js";
 
 export function feedbackSummary(snapshot: FeedbackExportSnapshot) {
   const { payload, files } = snapshot;

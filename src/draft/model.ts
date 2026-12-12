@@ -1,8 +1,8 @@
-import type { FeedbackDraftIdentity } from "../draft-store";
-import type { FeedbackElementComment, FeedbackPageContext, FeedbackSelectedElement, ScreenshotAnnotation } from "../types";
-import { samePage } from "../page-context";
-import { createDraftPersistence } from "./persistence";
-import { addCommentForElement, appendCommentAtIndex, removeElementComment, sameElement, updateElementComment, type FeedbackDraft, type PersistedRecordingState, type PersistedScreenshotState, type RecordingState, type ScreenshotState } from "./items";
+import type { FeedbackDraftIdentity } from "../draft-store.js";
+import type { FeedbackElementComment, FeedbackPageContext, FeedbackSelectedElement, ScreenshotAnnotation } from "../types.js";
+import { samePage } from "../page-context.js";
+import { createDraftPersistence } from "./persistence.js";
+import { addCommentForElement, appendCommentAtIndex, removeElementComment, sameElement, updateElementComment, type FeedbackDraft, type PersistedRecordingState, type PersistedScreenshotState, type RecordingState, type ScreenshotState } from "./items.js";
 
 export type DraftRemoval =
   | { readonly kind: "element"; readonly index: number; readonly commentIndex?: number }

@@ -46,7 +46,7 @@ The deploy script does not write it; self-hosters may add it.
 
 ### Breaking Changes
 
-A change is breaking for installed loaders if any frozen loader can no longer
+A change is breaking for installed loaders if the current loader can no longer
 mount and unmount the runtime through `runtimeUrl` or a manifest in the load
 modes it supports. Examples: renaming or removing `mountFeedbackWidget`,
 changing its return value, requiring a new config key, rejecting unknown keys,
@@ -57,27 +57,19 @@ protocol and is published only on a new channel/manifest URL (for example
 `channels/v2-staging.json`), served to loaders released with support for it.
 Old channels keep serving protocol-1 runtimes.
 
-### Compatibility Fixtures
+### Verification And Support
 
-`tests/fixtures/loaders/` holds built loaders frozen from earlier source commits,
-with provenance. No package version had been published when the first ones were
-frozen, so they are source snapshots standing in for loaders hosts may have built.
-From the first published package version onward, the built loader of every
-published version is added. `e2e/loader-compatibility.spec.ts` mounts the
-candidate runtime through each of them before publication. Frozen loaders are
-never edited.
-
-### Support Window
-
-Policy placeholder owned by the maintainers: all published loader versions are
-supported until explicitly retired. Retiring one removes its fixture.
+Only the current source and package are supported. Historical loader builds are
+not retained in the repository. `e2e/loader-compatibility.spec.ts` verifies the
+current loader against the candidate runtime through runtime URLs and manifests,
+in both import and fetch modes, including rejection of unsupported protocols.
+Consumers should upgrade their installed package when adopting a new protocol.
 
 ## Consequences
 
-- Runtime changes that would break installed hosts fail CI instead of reaching
+- Runtime changes that break the current loader fail CI instead of reaching
   a channel.
 - Incompatible pairs fail visibly and without mounting, rather than with a
   runtime exception or a half-mounted widget.
-- Only loaders released after this change recognize the protocol; older loaders
-  remain protected solely by the backward-compatibility rule and fixtures.
-- Fixtures grow with each published version; retiring them is an explicit decision.
+- Older installed loaders are not covered by the test matrix; deployments retain
+  immutable releases for operational rollback, not as historical source fixtures.
