@@ -46,7 +46,7 @@ import {
   stopIcon,
   trashIcon,
 } from "./icons";
-import { createScreenshotOperations } from "../capture/screenshot-operation";
+import { createScreenshotOperations, type ScreenshotCaptureMode } from "../capture/screenshot-operation";
 import { startElementPicker } from "../capture/element-picker";
 import { recordingSupported, startRecordingSession, type RecordingSession } from "../recording/session";
 import { createZip } from "../export/zip";
@@ -818,7 +818,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     if (phase === "ended" && recordingSession === session) recordingSession = null;
   }
 
-  function captureScreenshot(captureMode: "full" | "selection") {
+  function captureScreenshot(captureMode: ScreenshotCaptureMode) {
     if (screenshotOperations.capture(captureMode)) showScreenshotChoices = false;
   }
 

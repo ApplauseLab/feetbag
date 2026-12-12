@@ -21,7 +21,7 @@ The host learns `mountFeedbackWidget(config): MountedFeedbackWidget`, then calls
 
 | Module | Owns | Caller does not coordinate |
 | --- | --- | --- |
-| `widget/mount.ts` | Panel/editor text, expansion, DOM media views, selection UI | Committed collection mutation, attachment URL release, persisted snapshots, removal Undo data, screenshot operation lifetime |
+| `widget/mount.ts` | Panel/editor text, expansion, DOM media views, selection UI | Committed collection mutation, attachment URL release, persisted snapshots, removal Undo data |
 | `widget/theme.ts` | Theme token sets scoped by `data-afw-theme` on independently mounted surfaces | Global class-substring token overrides between widgets |
 | `draft/model.ts` | Committed items, mutation rules, active media IDs, frozen owned metadata, removal Undo, attachment URLs | URL reachability across live/undo state, partial hydration cleanup, stale screenshot replacement |
 | `draft/persistence.ts` | Hydration/save ordering, edit version, storage-error/conflict messages, successful-clear callback ordering | Whether hydration can overwrite an early edit or a completed clear can erase a later edit |

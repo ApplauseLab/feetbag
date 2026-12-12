@@ -231,7 +231,7 @@ describe("screenshot operations", () => {
     await waitUntil(() => run.log.includes("settled"));
 
     expect(run.log).toEqual(["hide", "show", "settled"]);
-    expect(run.lookups).toEqual([]);
+    expect(run.edited).toEqual([]);
   });
 
   it("replaces the screenshot state that is current when annotation finishes", async () => {

@@ -23,7 +23,7 @@ export interface ScreenshotOperationsOptions {
 }
 
 export interface ScreenshotOperations {
-  /** Returns false when another operation already owns the hidden surface or the operations are disposed. */
+  /** capture and edit return false when another operation already owns the hidden surface or the operations are disposed. */
   capture(mode: ScreenshotCaptureMode): boolean;
   edit(screenshot: ScreenshotState): boolean;
   cancel(): void;
