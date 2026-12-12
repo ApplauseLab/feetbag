@@ -24,6 +24,12 @@ There is no default URL or `channel` loader option. Each manifest points at an i
 }
 ```
 
+You may add `"protocol": 1` (a number) so loaders that recognize it refuse an
+incompatible runtime before downloading it; the deploy script does not write it,
+and the runtime's own `feetbagRuntimeProtocol` export remains the authoritative
+check. Breaking runtime changes go to a new manifest URL, never an existing
+channel ([ADR 0002](adr/0002-loader-runtime-protocol.md)).
+
 Updating `channels/staging.json` rolls every live-loader host app forward on the next page load. Repointing it to an older release rolls the widget back without redeploying host apps.
 
 Any HTTPS static host can serve `dist/runtime/index.js` and the manifest. Serve

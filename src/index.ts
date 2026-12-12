@@ -12,3 +12,4 @@ export type {
   ScreenshotAnnotation,
 } from "./types";
 export { mountFeedbackWidget } from "./widget/mount";
+export { feetbagRuntimeProtocol } from "./protocol";

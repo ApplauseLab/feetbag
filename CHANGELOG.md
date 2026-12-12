@@ -18,9 +18,17 @@ hosts when the runtime channel they load is promoted. Pinned-runtime hosts
 - Fixed: the live loader cancels runtime loading on unmount or timeout and
   releases fetched module URLs.
 - Removed: GSAP; entrance animations use the Web Animations API.
+- Added: the live loader refuses runtimes declaring an unsupported loader
+  protocol, or manifests with an unsupported optional `protocol` field, and
+  reports `FeetbagRuntimeIncompatibleError` through `onLoadError`. The runtime
+  entry exports `feetbagRuntimeProtocol` (currently `1`).
 
 ### Hosted runtime (reaches live-loader hosts on channel promotion)
 
+- Fixed: ZIP exports mark entry names as UTF-8, reject archives beyond classic
+  ZIP limits with a specific message, and name screenshots from their image type.
+- Fixed: unmounting releases the draft storage connection, and storage yields to
+  schema upgrades in other pages instead of blocking them.
 - Added: animated download and share export actions.
 - Fixed: dismissible errors, touch element selection, and comment focus.
 - Fixed: logo foot rendering across all themes.
