@@ -179,7 +179,7 @@ The JSON includes:
 - `page.route`, `page.pathname`, `page.search`, `page.title`, and `url` so you can navigate back to the exact screen.
 - `elementComments`, grouped by selected element and capture page, with multiple comments per element.
 - Human-readable element context: accessible label, role, id/class/name/placeholder, nearby text, ancestors, viewport rectangle, scroll offset, and a screenshot hint.
-- `screenshots` metadata when screenshots are captured: filenames, dimensions, byte size, content type, annotation flag, annotation count, notes, capture-page context, and full annotation layer data.
+- `screenshots` metadata when screenshots are captured: filenames (extension from each file's image type; annotated renders are PNG, originals keep the provider's type), dimensions, byte size, content type, annotation flag, annotation count, notes, capture-page context, and full annotation layer data.
 - `recordings` metadata when recordings are captured: filenames, content type/MIME type, byte size, duration, creation time, start/end page context, and the microphone/display audio sources actually connected to the recorder output.
 
 Browsers do not allow silent screenshots or recordings from arbitrary pages. Visual capture is explicit and permission-gated, and screen capture requires HTTPS except on `localhost`. Display audio depends on browser support, the selected surface, and the share-dialog audio choice.

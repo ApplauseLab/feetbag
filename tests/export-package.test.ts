@@ -54,6 +54,35 @@ describe("feedback export package", () => {
     expect(snapshot.payload.screenshot?.filename).toBe("feedback-screenshot-1.png");
   });
 
+  it("names provider screenshots from each file's actual type", () => {
+    const provided = (id: string, type: string, annotated: boolean): ScreenshotState => {
+      const original = new Blob([`original-${id}`], { type });
+      const shot = screenshot(id, annotated);
+      return { ...shot, originalBlob: original, blob: annotated ? shot.blob : original, contentType: annotated ? "image/png" : type };
+    };
+    const screenshots = [provided("jpeg", "image/jpeg", false), provided("webp", "image/webp", true), provided("svg", "image/svg+xml", false)];
+    const snapshot = createFeedbackExport({ ...empty, screenshots }, context);
+    expect(snapshot.files.map((file) => file.path).slice(1)).toEqual([
+      "screenshots/feedback-screenshot-1.jpg", "screenshots/feedback-screenshot-2.png",
+      "screenshots/feedback-screenshot-2-original.webp", "screenshots/feedback-screenshot-3.svg",
+    ]);
+    expect(snapshot.payload.screenshots.map((shot) => [shot.filename, shot.originalFilename, shot.contentType])).toEqual([
+      ["feedback-screenshot-1.jpg", undefined, "image/jpeg"],
+      ["feedback-screenshot-2.png", "feedback-screenshot-2-original.webp", "image/png"],
+      ["feedback-screenshot-3.svg", undefined, "image/svg+xml"],
+    ]);
+  });
+
+  it("falls back to the declared type, then png, for untyped screenshot Blobs", () => {
+    const declared = { ...screenshot("declared"), blob: new Blob(["jpeg"]), contentType: "image/jpeg" };
+    const untyped = { ...screenshot("untyped", true), blob: new Blob(["png"]), contentType: "" };
+    const snapshot = createFeedbackExport({ ...empty, screenshots: [declared, untyped] }, context);
+    expect(snapshot.payload.screenshots.map((shot) => [shot.filename, shot.originalFilename, shot.contentType])).toEqual([
+      ["feedback-screenshot-1.jpg", undefined, "image/jpeg"],
+      ["feedback-screenshot-2.png", "feedback-screenshot-2-original.png", ""],
+    ]);
+  });
+
   it("retains the exported metadata and blobs after the source draft changes", async () => {
     const shot = screenshot("one", true);
     const items = { ...empty, screenshots: [shot] };
