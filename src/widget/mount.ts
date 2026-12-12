@@ -57,7 +57,7 @@ import { composeScreenshotBlob } from "../annotation/render";
 import { annotateCaptureOnPage } from "../annotation/screenshot-editor";
 import { recordingSupported, startRecordingSession, type RecordingSession } from "../recording/session";
 import { createZip } from "../export/zip";
-import { feedbackNaming } from "../export/naming";
+import { feedbackNaming, imageExtension } from "../export/naming";
 import { feedbackExportActions } from "./share";
 import { widgetInfo } from "./info";
 import { createFeedbackExport, type FeedbackExportSnapshot } from "../export/package";
@@ -862,7 +862,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   }
 
   function downloadScreenshot(state: ScreenshotState) {
-    downloadBlob(state.blob, `feedback-screenshot-${Date.now()}.png`);
+    downloadBlob(state.blob, `feedback-screenshot-${Date.now()}.${imageExtension(state.blob.type || state.contentType)}`);
   }
 
   async function editScreenshot(state: ScreenshotState) {

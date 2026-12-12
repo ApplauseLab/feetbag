@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { crc32 } from "node:zlib";
-import { createZip } from "../src/export/zip";
+import { createZip, ZipLimitError, type ZipFileEntry } from "../src/export/zip";
 
 describe("createZip", () => {
   it("writes stored entries that the central directory locates and checksums", async () => {
@@ -26,6 +26,56 @@ describe("createZip", () => {
       expect(entry.size).toBe(expected.byteLength);
       expect(entry.crc).toBe(crc32(expected));
       expect(entry.localCrc).toBe(entry.crc);
+    }
+  });
+
+  it("is readable by an independent ZIP reader with UTF-8 names and valid CRCs", async () => {
+    const files = [{ path: "feedback.json", text: "{}" }, { path: "screenshots/снимок-1.png", text: "пиксели 🖼" }];
+    const zip = await createZip(files.map((file) => ({ path: file.path, blob: new Blob([file.text]) })));
+    const script = [
+      "import json, sys, zipfile",
+      "z = zipfile.ZipFile(sys.argv[1])",
+      "print(json.dumps({'bad': z.testzip(), 'entries': [[i.filename, i.flag_bits & 0x800, z.read(i).decode()] for i in z.infolist()]}))",
+    ].join("\n");
+    const path = `${process.env.TMPDIR ?? "/tmp"}/feetbag-zip-${process.pid}-${Date.now()}.zip`;
+    await Bun.write(path, zip);
+    try {
+      if (!Bun.which("python3")) throw new Error("python3 is required for the ZIP interoperability test (see CONTRIBUTING.md)");
+      const result = Bun.spawnSync(["python3", "-I", "-c", script, path]);
+      expect(result.stderr.toString()).toBe("");
+      expect(JSON.parse(result.stdout.toString())).toEqual({ bad: null, entries: files.map((file) => [file.path, 0x800, file.text]) });
+    } finally {
+      await Bun.file(path).delete();
+    }
+  });
+
+  it("rejects archives at or beyond classic ZIP limits before reading any entry", async () => {
+    let reads = 0;
+    const stub = (size: number) => ({ size, type: "", arrayBuffer: async () => { reads += 1; throw new Error("validated"); } }) as unknown as Blob;
+    const entry = (path: string, size = 0): ZipFileEntry => ({ path, blob: stub(size) });
+    const entries = (length: number) => Array.from({ length }, (_, index) => entry(`${index}`));
+    // 0xffff/0xffffffff are ZIP64 sentinels; the second entry's header starts at 31 + size.
+    const rejected: [string, ZipFileEntry[]][] = [
+      ["entry count 65535 ", entries(0xffff)],
+      ["entry name is 65536 bytes", [entry("a"), entry("é".repeat(0x8000))]],
+      ["entry size of huge.webm is 4294967295 bytes", [entry("a"), entry("huge.webm", 0xffffffff)]],
+      ["local header offset of b", [entry("a", 0xffffffff - 31), entry("b")]],
+      ["central directory offset", [entry("a", 0xffffffff - 31)]],
+      ["central directory offset", [entry("a", 0xfffffffe)]], // Below the entry size sentinel.
+    ];
+    for (const [fragment, files] of rejected) {
+      const error = await createZip(files).then(() => null, (error: unknown) => error);
+      expect(error, fragment).toBeInstanceOf(ZipLimitError);
+      expect((error as Error).message).toContain(fragment);
+    }
+    expect(reads).toBe(0);
+
+    // The largest accepted values pass validation and only then reach the (stubbed) byte read.
+    const accepted = [entries(0xfffe), [entry("é".repeat(0x7fff) + "a")], [entry("a", 0xffffffff - 32)]];
+    for (const files of accepted) {
+      reads = 0;
+      await expect(createZip(files)).rejects.toThrow("validated");
+      expect(reads).toBe(1);
     }
   });
 
@@ -74,6 +124,9 @@ async function readCentralDirectory(zip: Blob) {
     const local = view.getUint32(offset + 42, true);
     expect(view.getUint32(local, true)).toBe(0x04034b50);
     const localNameLength = view.getUint16(local + 26, true);
+    // Bit 11 declares UTF-8 names; without it readers must decode CP437.
+    expect(view.getUint16(offset + 8, true) & 0x0800).toBe(0x0800);
+    expect(view.getUint16(local + 6, true) & 0x0800).toBe(0x0800);
     const dataStart = local + 30 + localNameLength + view.getUint16(local + 28, true);
     entries.push({
       path: decoder.decode(data.subarray(offset + 46, offset + 46 + nameLength)),

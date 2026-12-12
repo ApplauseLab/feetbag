@@ -1,5 +1,5 @@
 import type { FeedbackExportSnapshot } from "../export/package";
-import { createZip } from "../export/zip";
+import { createZip, ZipLimitError } from "../export/zip";
 import { feedbackNaming } from "../export/naming";
 import { button, downloadBlob, node } from "./dom";
 
@@ -23,6 +23,8 @@ export function feedbackExportActions(snapshot: FeedbackExportSnapshot, onDone: 
   actions.setAttribute("role", "group");
   actions.setAttribute("aria-label", "Download or share feedback");
   actions.setAttribute("aria-busy", "true");
+  // Focus target for Escape when preparation fails and both buttons stay disabled.
+  actions.tabIndex = -1;
   const status = node("div", { className: "afw-sr-only", text: "Preparing feedback…" });
   status.setAttribute("role", "status");
   const summary = feedbackSummary(snapshot);
@@ -82,9 +84,12 @@ export function feedbackExportActions(snapshot: FeedbackExportSnapshot, onDone: 
           })();
         });
       }
-    } catch {
+    } catch (error) {
       actions.setAttribute("aria-busy", "false");
-      showError("Could not prepare feedback. Press Escape to return to Export and retry.");
+      showError(error instanceof ZipLimitError
+        ? "Feedback is too large for one ZIP. Press Escape, then remove large items or download them individually."
+        : "Could not prepare feedback. Press Escape to return to Export and retry.");
+      if (actions.isConnected) actions.focus({ preventScroll: true });
     }
   })();
   return actions;

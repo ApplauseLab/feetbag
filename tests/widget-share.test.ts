@@ -1,5 +1,7 @@
 import { afterEach, expect, it } from "bun:test";
 import { mountFeedbackWidget } from "../src/index";
+import { createFeedbackExport } from "../src/export/package";
+import { feedbackExportActions } from "../src/widget/share";
 import { clickButton, hasButton, setValue } from "./harness/widget";
 import { waitUntil } from "./harness/wait";
 import { textFile, unzip } from "./harness/export";
@@ -105,4 +107,42 @@ it("downloads the complete ZIP when Chrome denies native sharing despite canShar
   expect(JSON.parse(textFile(await unzip(download!), "feedback.json")).elementComments).toHaveLength(1);
   expect(hasButton("Export 1 item")).toBe(true);
   widget.unmount();
+});
+
+function failedActions(blob: Blob) {
+  const snapshot = createFeedbackExport({ screenshots: [], recordings: [], elementComments: [], selectedElement: null, activeScreenshotId: null }, {
+    projectKey: "share-test", environment: "test", reviewSessionId: "review", release: null,
+    url: "https://example.test/", path: "/", createdAt: "2026-01-01T00:00:00.000Z",
+    page: { title: "", origin: "https://example.test", route: "/", pathname: "/", search: "", hash: "", referrer: "" },
+    browser: { userAgent: "test", language: "en", viewport: { width: 1, height: 1 }, screen: { width: 1, height: 1 }, timezone: "UTC" },
+  });
+  let done = 0;
+  const actions = feedbackExportActions({ ...snapshot, files: [...snapshot.files, { path: "recordings/item.webm", blob }] }, () => { done += 1; }, () => {});
+  document.body.append(actions);
+  return { actions, done: () => done };
+}
+
+it("explains how to recover when feedback exceeds ZIP limits", async () => {
+  // A Blob-like stub reports a 4 GiB size without allocating it.
+  const huge = { size: 2 ** 32, type: "video/webm", arrayBuffer: () => { throw new Error("must not read"); } } as unknown as Blob;
+  const { actions } = failedActions(huge);
+  await ready();
+  expect(actions.textContent).toContain("Feedback is too large for one ZIP. Press Escape, then remove large items or download them individually.");
+  expect(actions.textContent).not.toContain("Could not prepare feedback");
+  expect([...actions.querySelectorAll("button")].every((button) => button.disabled)).toBe(true);
+  actions.remove();
+});
+
+it("can be dismissed with Escape from the keyboard after any preparation failure", async () => {
+  const unreadable = { size: 4, type: "video/webm", arrayBuffer: async () => { throw new Error("read failed"); } } as unknown as Blob;
+  const huge = { size: 2 ** 32, type: "video/webm" } as unknown as Blob;
+  for (const [blob, message] of [[unreadable, "Could not prepare feedback"], [huge, "too large for one ZIP"]] as const) {
+    const { actions, done } = failedActions(blob);
+    await ready();
+    expect(actions.textContent).toContain(message);
+    expect(document.activeElement).toBe(actions);
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(done()).toBe(1);
+    actions.remove();
+  }
 });

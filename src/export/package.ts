@@ -1,6 +1,7 @@
 import type { FeedbackElementComment, FeedbackReportPayload, FeedbackSelectedElement } from "../types";
 import type { RecordingState, ScreenshotState } from "../draft/items";
 import type { ZipFileEntry } from "./zip";
+import { imageExtension } from "./naming";
 
 export interface FeedbackExportSnapshot {
   readonly payload: FeedbackReportPayload;
@@ -24,13 +25,16 @@ export function createFeedbackExport(items: FeedbackExportItems, context: Feedba
   const { screenshots, recordings, elementComments } = items;
   const files: ZipFileEntry[] = [];
   const screenshotPayloads = screenshots.map((item, index): NonNullable<FeedbackReportPayload["screenshot"]> => {
-    const filename = `feedback-screenshot-${index + 1}.png`;
-    const originalFilename = item.annotations.length > 0 ? `feedback-screenshot-${index + 1}-original.png` : undefined;
+    // Annotated renders are PNG while originals keep the provider's type, so each file is named from its own Blob.
+    const contentType = item.blob.type || item.contentType;
+    const filename = `feedback-screenshot-${index + 1}.${imageExtension(contentType)}`;
+    const originalFilename = item.annotations.length > 0
+      ? `feedback-screenshot-${index + 1}-original.${imageExtension(item.originalBlob.type || contentType)}` : undefined;
     files.push({ path: `screenshots/${filename}`, blob: item.blob });
     if (originalFilename) files.push({ path: `screenshots/${originalFilename}`, blob: item.originalBlob });
     return {
       kind: "image", filename, originalFilename,
-      contentType: item.contentType, sizeBytes: item.blob.size,
+      contentType, sizeBytes: item.blob.size,
       width: item.width, height: item.height, captureMode: item.captureMode,
       selectionRect: item.selectionRect, annotated: item.annotations.length > 0,
       annotationsCount: item.annotations.length, annotations: item.annotations,

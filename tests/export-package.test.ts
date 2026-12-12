@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { createFeedbackExport, type FeedbackExportContext, type FeedbackExportItems } from "../src/export/package";
+import { imageExtension } from "../src/export/naming";
 import type { ScreenshotState, RecordingState } from "../src/draft/items";
 
 const page = { title: "Orders", origin: "https://example.test", route: "/orders", pathname: "/orders", search: "", hash: "", referrer: "" };
@@ -52,6 +53,44 @@ describe("feedback export package", () => {
   it("falls back to the first screenshot if the active item is missing", () => {
     const snapshot = createFeedbackExport({ ...empty, screenshots: [screenshot("first")], activeScreenshotId: "missing" }, context);
     expect(snapshot.payload.screenshot?.filename).toBe("feedback-screenshot-1.png");
+  });
+
+  it("names provider screenshots from each file's actual type", () => {
+    const provided = (id: string, type: string, annotated: boolean): ScreenshotState => {
+      const original = new Blob([`original-${id}`], { type });
+      const shot = screenshot(id, annotated);
+      return { ...shot, originalBlob: original, blob: annotated ? shot.blob : original, contentType: annotated ? "image/png" : type };
+    };
+    const screenshots = [provided("jpeg", "image/jpeg", false), provided("webp", "image/webp", true), provided("svg", "image/svg+xml", false)];
+    const snapshot = createFeedbackExport({ ...empty, screenshots }, context);
+    expect(snapshot.files.map((file) => file.path).slice(1)).toEqual([
+      "screenshots/feedback-screenshot-1.jpg", "screenshots/feedback-screenshot-2.png",
+      "screenshots/feedback-screenshot-2-original.webp", "screenshots/feedback-screenshot-3.svg",
+    ]);
+    expect(snapshot.payload.screenshots.map((shot) => [shot.filename, shot.originalFilename, shot.contentType])).toEqual([
+      ["feedback-screenshot-1.jpg", undefined, "image/jpeg"],
+      ["feedback-screenshot-2.png", "feedback-screenshot-2-original.webp", "image/png"],
+      ["feedback-screenshot-3.svg", undefined, "image/svg+xml"],
+    ]);
+  });
+
+  it("names untyped Blobs from the stored content type, so an untyped annotated original is named png", () => {
+    const declared = { ...screenshot("declared"), blob: new Blob(["jpeg"]), contentType: "image/jpeg" };
+    // Capture stores the rendered PNG's type, so an untyped JPEG original from a provider cannot be identified.
+    const annotatedJpeg = { ...screenshot("annotated", true), originalBlob: new Blob(["jpeg"]), contentType: "image/png" };
+    const untyped = { ...screenshot("untyped"), blob: new Blob(["png"]), contentType: "" };
+    const snapshot = createFeedbackExport({ ...empty, screenshots: [declared, annotatedJpeg, untyped] }, context);
+    expect(snapshot.payload.screenshots.map((shot) => [shot.filename, shot.originalFilename, shot.contentType])).toEqual([
+      ["feedback-screenshot-1.jpg", undefined, "image/jpeg"],
+      ["feedback-screenshot-2.png", "feedback-screenshot-2-original.png", "image/png"],
+      ["feedback-screenshot-3.png", undefined, ""],
+    ]);
+  });
+
+  it("caps and sanitizes unknown image subtypes", () => {
+    expect(imageExtension(`image/x-${"long".repeat(20)}`)).toBe("x-longlonglonglo");
+    expect(imageExtension("image/vnd.ms-photo; q=1")).toBe("vnd-ms-photo");
+    expect(imageExtension("application/octet-stream")).toBe("png");
   });
 
   it("retains the exported metadata and blobs after the source draft changes", async () => {
