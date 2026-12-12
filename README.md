@@ -18,6 +18,15 @@ npm install @applauselab/feetbag
 Until publication, clone this repository and run `bun install --frozen-lockfile`
 and `bun run demo` to try it locally. Public npm installs will require no registry token.
 
+### Package support
+
+The package is ESM-only and browser-only. Its TypeScript declarations are verified
+with `moduleResolution: "Bundler"` (Vite, Next.js, Bun, esbuild, webpack).
+**`moduleResolution: "NodeNext"`/`"Node16"` is not supported yet**: the emitted
+declarations use extensionless relative imports, which those modes reject.
+Use `"Bundler"` in the project that imports Feetbag until this is fixed.
+Notable changes are listed in the [changelog](CHANGELOG.md).
+
 ## Usage: Live Updates
 
 The package root is a small live loader. Host apps install it once and explicitly
@@ -192,7 +201,8 @@ Browsers do not allow silent screenshots or recordings from arbitrary pages. Vis
 - `bun run test:e2e` builds the bundles, serves the demo on port 4317 (override with `E2E_PORT`), and runs the Playwright UI tests in Chromium with fake screen and microphone capture. Run `bun run test:e2e:install` once to download Chromium.
 - `bun run typecheck` runs TypeScript without emitting files.
 - `bun run build` writes the live loader, pinned runtime, and declaration files to `dist/`.
-- Maintainers publish to public npm separately after reviewing the package contents and release checks.
+- `bun run test:package` builds and packs the npm tarball, checks its file list and `exports`, installs it into a clean temporary consumer, type-checks and bundles both entry points, and mounts each in Chromium. It needs registry access for dependencies and the Playwright Chromium.
+- Publication remains a maintainer decision: the manually dispatched `Release Package` workflow (`.github/workflows/release-package.yml`) reruns all checks and defaults to `npm publish --dry-run`; a real run publishes the tested tarball from `main`. Record notable changes in `CHANGELOG.md`.
 - `docs/HOSTED-RUNTIME.md` describes the AWS runtime deployment.
 
 ### Source layout
