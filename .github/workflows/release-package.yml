@@ -1,0 +1,183 @@
+name: Release Package
+
+# Inert until a maintainer dispatches it. `verify` runs every check without
+# publish credentials and, for dry runs, `npm publish --dry-run`. Real runs then
+# publish the exact tested tarball from the `npm` environment, the only job that
+# can mint an OIDC token. Restrict that environment to main (see CONTRIBUTING.md);
+# the in-workflow ref checks are defence in depth.
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Verify and run npm publish --dry-run only
+        type: boolean
+        required: true
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-package
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.repository == 'ApplauseLab/feetbag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.package.outputs.version }}
+      tarball: ${{ steps.tarball.outputs.name }}
+      sha256: ${{ steps.tarball.outputs.sha256 }}
+    steps:
+      - name: Require main for publication
+        if: ${{ !inputs.dry_run }}
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Publication must run on main, not $GITHUB_REF."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      # Node 24 ships npm 11, which supports trusted publishing.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun run test
+      - run: bun run test:e2e:install
+      - run: bun run test:e2e
+        env:
+          CI: 'true'
+      # A dry run of an already-published version fails here by design.
+      - name: Require an unpublished version
+        id: package
+        run: |
+          name=$(node -p "require('./package.json').name")
+          version=$(node -p "require('./package.json').version")
+          if published=$(npm view "$name@$version" version 2>"$RUNNER_TEMP/npm-view.log"); then
+            if [ -n "$published" ]; then
+              echo "::error::$name@$version is already on the registry. Bump the version first."
+              exit 1
+            fi
+          elif ! grep -q E404 "$RUNNER_TEMP/npm-view.log"; then
+            cat "$RUNNER_TEMP/npm-view.log"
+            echo "::error::Could not query the registry for $name@$version."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Test packed package
+        run: bun run test:package --keep-tarball "$RUNNER_TEMP/package"
+      - name: Record tested tarball
+        id: tarball
+        run: |
+          shopt -s nullglob
+          tarballs=("$RUNNER_TEMP"/package/*.tgz)
+          if [ "${#tarballs[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one tested tarball, found ${#tarballs[@]}."
+            exit 1
+          fi
+          {
+            echo "name=$(basename "${tarballs[0]}")"
+            echo "sha256=$(sha256sum "${tarballs[0]}" | cut -d' ' -f1)"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-tarball
+          path: ${{ runner.temp }}/package/${{ steps.tarball.outputs.name }}
+          if-no-files-found: error
+          retention-days: 7
+      - name: Dry-run publish
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          VERSION: ${{ steps.package.outputs.version }}
+          SHA256: ${{ steps.tarball.outputs.sha256 }}
+          TARBALL: ${{ runner.temp }}/package/${{ steps.tarball.outputs.name }}
+        run: |
+          case "$DRY_RUN" in
+            true)
+              npm publish "$TARBALL" --dry-run --access public --ignore-scripts
+              result="dry run (not published)"
+              ;;
+            false)
+              result="verified; publication runs in the publish job"
+              ;;
+            *)
+              echo "::error::Unexpected dry_run value: $DRY_RUN"
+              exit 1
+              ;;
+          esac
+          {
+            echo "### @applauselab/feetbag $VERSION"
+            echo
+            echo "| | |"
+            echo "| --- | --- |"
+            echo "| Result | $result |"
+            echo "| Commit | \`$GITHUB_SHA\` ($GITHUB_REF_NAME) |"
+            echo "| Tarball | \`$(basename "$TARBALL")\` |"
+            echo "| sha256 | \`$SHA256\` |"
+            echo "| shasum | \`$(sha1sum "$TARBALL" | cut -d' ' -f1)\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    needs: verify
+    if: github.repository == 'ApplauseLab/feetbag' && inputs.dry_run == false
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      # npm trusted publishing (OIDC) and provenance; granted to this job only.
+      id-token: write
+    steps:
+      - name: Require main for publication
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Publication must run on main, not $GITHUB_REF."
+            exit 1
+          fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: package-tarball
+          path: ${{ runner.temp }}/package
+      - name: Publish tested tarball
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          TARBALL: ${{ runner.temp }}/package/${{ needs.verify.outputs.tarball }}
+          EXPECTED_SHA256: ${{ needs.verify.outputs.sha256 }}
+          # Fallback only: trusted publishing (OIDC) needs no token.
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ "$DRY_RUN" != "false" ]; then
+            echo "::error::The publish job requires dry_run=false, got: $DRY_RUN"
+            exit 1
+          fi
+          actual=$(sha256sum "$TARBALL" | cut -d' ' -f1)
+          if [ -z "$EXPECTED_SHA256" ] || [ "$actual" != "$EXPECTED_SHA256" ]; then
+            echo "::error::Tarball sha256 $actual does not match the verified $EXPECTED_SHA256."
+            exit 1
+          fi
+          if [ -n "$NODE_AUTH_TOKEN" ]; then
+            # npm expands the literal at use time, so the token is never written to disk.
+            # shellcheck disable=SC2016
+            npm config set --location=user '//registry.npmjs.org/:_authToken' '${NODE_AUTH_TOKEN}'
+          fi
+          npm publish "$TARBALL" --provenance --access public --ignore-scripts
+          {
+            echo "### @applauselab/feetbag $VERSION published"
+            echo
+            echo "| | |"
+            echo "| --- | --- |"
+            echo "| Commit | \`$GITHUB_SHA\` ($GITHUB_REF_NAME) |"
+            echo "| Tarball | \`$(basename "$TARBALL")\` |"
+            echo "| sha256 | \`$actual\` |"
+            echo "| shasum | \`$(sha1sum "$TARBALL" | cut -d' ' -f1)\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
