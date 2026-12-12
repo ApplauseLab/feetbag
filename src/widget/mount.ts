@@ -7,15 +7,12 @@ import type {
   FeedbackSelectedElement,
   FeedbackWidgetConfig,
   MountedFeedbackWidget,
-  ScreenshotAnnotation,
-  ViewportSelectionRect,
 } from "../types";
 import { browserMetadata, inferEnvironment, pageContext, samePage } from "../page-context";
 import {
   elementDisplayName,
   sameElement,
   type PersistedRecordingState,
-  type PersistedScreenshotState,
   type RecordingState,
   type ScreenshotState,
 } from "../draft/items";
@@ -33,7 +30,6 @@ import {
   showFullTextWhenTruncated,
   textarea,
 } from "./dom";
-import { waitForVisualUpdate } from "./frames";
 import {
   backIcon,
   chevronIcon,
@@ -50,11 +46,8 @@ import {
   stopIcon,
   trashIcon,
 } from "./icons";
-import { captureScreenStill, releaseSharedScreenCapture } from "../capture/screen-capture";
-import { cropScreenshotCapture, selectScreenshotArea } from "../capture/area-selection";
+import { createScreenshotOperations, type ScreenshotCaptureMode } from "../capture/screenshot-operation";
 import { startElementPicker } from "../capture/element-picker";
-import { composeScreenshotBlob } from "../annotation/render";
-import { annotateCaptureOnPage } from "../annotation/screenshot-editor";
 import { recordingSupported, startRecordingSession, type RecordingSession } from "../recording/session";
 import { createZip } from "../export/zip";
 import { feedbackNaming, imageExtension } from "../export/naming";
@@ -111,8 +104,6 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   let showScreenshotChoices = false;
   let clearConfirmation = false;
   let panelOpenRendered = false;
-  const screenshotCaptureOwner = {};
-  let screenshotOperation: AbortController | null = null;
   const recordingPlayers = new Map<string, HTMLVideoElement>();
   const recordingThumbnails = new Map<string, HTMLVideoElement>();
 
@@ -135,6 +126,24 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     },
     onSession: (reviewSessionId) => {
       resolved.reviewSessionId = reviewSessionId;
+    },
+  });
+
+  const screenshotOperations = createScreenshotOperations({
+    theme: resolved.theme,
+    provider: config.screenshotProvider,
+    hide: () => { root.style.display = "none"; },
+    show: () => { root.style.display = ""; },
+    current: (id) => draft.view().screenshots.find((item) => item.id === id),
+    onCaptured: (screenshot) => {
+      expandedItem = { kind: "screenshot", id: screenshot.id };
+      draft.addScreenshot(screenshot);
+    },
+    onEdited: (original, blob, annotations) => { draft.replaceScreenshot(original, blob, annotations); },
+    onError: (message) => { screenshotError = message; },
+    onSettled: () => {
+      open = true;
+      render();
     },
   });
 
@@ -344,8 +353,8 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
   function screenshotChoiceBox() {
     const box = node("div", { className: "afw-box afw-glass afw-capture-box" }, [
       node("div", { className: "afw-capture-choice" }, [
-        iconTextButton("Entire surface", monitorIcon(), "afw-button secondary", () => void captureScreenshot("full"), "Entire selected surface"),
-        iconTextButton("Area", selectionIcon(), "afw-button secondary", () => void captureScreenshot("selection"), "Selected area"),
+        iconTextButton("Entire surface", monitorIcon(), "afw-button secondary", () => captureScreenshot("full"), "Entire selected surface"),
+        iconTextButton("Area", selectionIcon(), "afw-button secondary", () => captureScreenshot("selection"), "Selected area"),
         iconTextButton("Back", backIcon(), "afw-button ghost", () => {
           showScreenshotChoices = false;
           render();
@@ -476,7 +485,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
         image.src = state.url;
         const preview = node("div", { className: "afw-screenshot-wrap" }, [image]);
         preview.title = "Open in editor";
-        preview.addEventListener("click", () => void editScreenshot(state));
+        preview.addEventListener("click", () => screenshotOperations.edit(state));
         const adding = screenshotNoteEditor?.screenshotId === state.id && screenshotNoteEditor.noteIndex === null;
         return [
           preview,
@@ -488,7 +497,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
               render();
             })],
             [
-              itemIconButton("Edit screenshot", editIcon(), () => void editScreenshot(state)),
+              itemIconButton("Edit screenshot", editIcon(), () => screenshotOperations.edit(state)),
               itemIconButton("Download screenshot", downloadIcon(), () => downloadScreenshot(state)),
               itemIconButton("Remove screenshot", trashIcon(), () => removeWithUndo({ kind: "screenshot", id: state.id }, () => {
                 if (screenshotNoteEditor?.screenshotId === state.id) screenshotNoteEditor = null;
@@ -809,51 +818,8 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     if (phase === "ended" && recordingSession === session) recordingSession = null;
   }
 
-  async function captureScreenshot(captureMode: "full" | "selection") {
-    const operation = beginScreenshotOperation();
-    if (!operation) return;
-    const capturedPage = pageContext();
-    showScreenshotChoices = false;
-    screenshotError = null;
-    root.style.display = "none";
-    try {
-      await waitForVisualUpdate();
-      if (operation.signal.aborted) return;
-      const baseCapture = config.screenshotProvider ? await config.screenshotProvider() : await captureScreenStill(screenshotCaptureOwner, operation.signal);
-      if (operation.signal.aborted) return;
-      let selectionRect: ViewportSelectionRect | undefined;
-      if (captureMode === "selection") {
-        selectionRect = await selectScreenshotArea(baseCapture, operation.signal, resolved.theme) ?? undefined;
-        if (!selectionRect || operation.signal.aborted) return;
-      }
-      const capture = selectionRect ? await cropScreenshotCapture(baseCapture, selectionRect) : baseCapture;
-      if (operation.signal.aborted) return;
-      const annotations = await annotateCaptureOnPage(capture, [], operation.signal, resolved.theme);
-      if (!annotations || operation.signal.aborted) return;
-      const annotatedBlob = annotations.length > 0 ? await composeScreenshotBlob(capture, annotations) : capture.blob;
-      if (operation.signal.aborted) return;
-      const nextState: PersistedScreenshotState = {
-        id: `screenshot-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-        blob: annotatedBlob,
-        originalBlob: capture.blob,
-        width: capture.width,
-        height: capture.height,
-        contentType: annotatedBlob.type || capture.contentType || capture.blob.type || "image/png",
-        captureMode,
-        selectionRect,
-        annotations,
-        notes: [],
-        page: capturedPage,
-      };
-      expandedItem = { kind: "screenshot", id: nextState.id };
-      draft.addScreenshot(nextState);
-    } catch (error) {
-      if (!operation.signal.aborted) {
-        screenshotError = error instanceof Error ? error.message : "Screenshot capture failed. Try sharing the screen again.";
-      }
-    } finally {
-      finishScreenshotOperation(operation);
-    }
+  function captureScreenshot(captureMode: ScreenshotCaptureMode) {
+    if (screenshotOperations.capture(captureMode)) showScreenshotChoices = false;
   }
 
   function downloadRecording(state: RecordingState) {
@@ -863,57 +829,6 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
 
   function downloadScreenshot(state: ScreenshotState) {
     downloadBlob(state.blob, `feedback-screenshot-${Date.now()}.${imageExtension(state.blob.type || state.contentType)}`);
-  }
-
-  async function editScreenshot(state: ScreenshotState) {
-    const operation = beginScreenshotOperation();
-    if (!operation) return;
-    root.style.display = "none";
-    try {
-      const annotations = await annotateCaptureOnPage({ blob: state.originalBlob, width: state.width, height: state.height, contentType: state.contentType }, state.annotations, operation.signal, resolved.theme);
-      if (!annotations || operation.signal.aborted) return;
-      if (sameAnnotations(annotations, state.annotations)) return;
-      await updateScreenshotAnnotations(state.id, annotations, operation.signal);
-    } catch (error) {
-      if (!operation.signal.aborted) screenshotError = error instanceof Error ? error.message : "Screenshot editing failed. Try again.";
-    } finally {
-      finishScreenshotOperation(operation);
-    }
-  }
-
-  // Only one screenshot interaction owns the hidden panel at a time. Abort also
-  // invalidates uncancellable provider/composition promises before they commit.
-  function beginScreenshotOperation() {
-    if (unmounted || screenshotOperation) return null;
-    screenshotOperation = new AbortController();
-    return screenshotOperation;
-  }
-
-  function finishScreenshotOperation(operation: AbortController) {
-    if (screenshotOperation !== operation) return;
-    screenshotOperation = null;
-    if (operation.signal.aborted || unmounted) return;
-    root.style.display = "";
-    open = true;
-    render();
-  }
-
-  function cancelScreenshotOperation() {
-    screenshotOperation?.abort();
-    screenshotOperation = null;
-    root.style.display = "";
-  }
-
-  function sameAnnotations(left: ScreenshotAnnotation[], right: ScreenshotAnnotation[]) {
-    return JSON.stringify(left) === JSON.stringify(right);
-  }
-
-  async function updateScreenshotAnnotations(id: string, annotations: ScreenshotAnnotation[], signal: AbortSignal) {
-    const state = draft.view().screenshots.find((item) => item.id === id);
-    if (!state) return;
-    const blob = await composeScreenshotBlob({ blob: state.originalBlob, width: state.width, height: state.height }, annotations);
-    if (signal.aborted) return;
-    draft.replaceScreenshot(state, blob, annotations);
   }
 
   async function exportFeedbackZip(snapshot: FeedbackExportSnapshot) {
@@ -926,7 +841,7 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     clearingFeedback = true;
     try {
       await draft.clear(() => {
-        cancelScreenshotOperation();
+        screenshotOperations.cancel();
         releaseAllRecordingMedia();
         expandedItem = null;
         footerMenuOpen = false;
@@ -952,11 +867,10 @@ export function mountFeedbackWidget(config: FeedbackWidgetConfig): MountedFeedba
     unmount() {
       if (unmounted) return;
       unmounted = true;
-      cancelScreenshotOperation();
+      screenshotOperations.dispose();
       draft.dispose();
       stopPicker?.();
       recordingSession?.discard();
-      releaseSharedScreenCapture(screenshotCaptureOwner);
       releaseAllRecordingMedia();
       root.remove();
       style.remove();
