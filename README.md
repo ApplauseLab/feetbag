@@ -201,8 +201,8 @@ Browsers do not allow silent screenshots or recordings from arbitrary pages. Vis
 - `bun run test:e2e` builds the bundles, serves the demo on port 4317 (override with `E2E_PORT`), and runs the Playwright UI tests in Chromium with fake screen and microphone capture. Run `bun run test:e2e:install` once to download Chromium.
 - `bun run typecheck` runs TypeScript without emitting files.
 - `bun run build` writes the live loader, pinned runtime, and declaration files to `dist/`.
-- `bun run test:package` builds and packs the npm tarball, checks its file list and `exports`, installs it into a clean temporary consumer, type-checks and bundles both entry points, and mounts each in Chromium. It needs registry access for dependencies and the Playwright Chromium.
-- Publication remains a maintainer decision: the manually dispatched `Release Package` workflow (`.github/workflows/release-package.yml`) reruns all checks and defaults to `npm publish --dry-run`; a real run publishes the tested tarball from `main`. Record notable changes in `CHANGELOG.md`.
+- `bun run test:package` builds and packs the npm tarball, checks its file list and `exports`, installs it into a clean temporary consumer, type-checks and bundles both entry points, and mounts each in Chromium. It needs registry access for dependencies and the Playwright Chromium. It rebuilds `dist/` (removing it first), so do not run it alongside `bun run dev:widget` or a served demo.
+- Publication remains a maintainer decision: the manually dispatched `Release Package` workflow (`.github/workflows/release-package.yml`) reruns all checks and defaults to `npm publish --dry-run`; a real run publishes the tested tarball from the `npm` GitHub Environment. A dry run for an already-published version fails at the unpublished-version check by design. The `main`-only guard is advisory until the one-time setup in [CONTRIBUTING](CONTRIBUTING.md#publishing) exists. Record notable changes in `CHANGELOG.md`.
 - `docs/HOSTED-RUNTIME.md` describes the AWS runtime deployment.
 
 ### Source layout
