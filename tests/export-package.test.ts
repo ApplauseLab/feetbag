@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { createFeedbackExport, type FeedbackExportContext, type FeedbackExportItems } from "../src/export/package";
+import { imageExtension } from "../src/export/naming";
 import type { ScreenshotState, RecordingState } from "../src/draft/items";
 
 const page = { title: "Orders", origin: "https://example.test", route: "/orders", pathname: "/orders", search: "", hash: "", referrer: "" };
@@ -73,14 +74,23 @@ describe("feedback export package", () => {
     ]);
   });
 
-  it("falls back to the declared type, then png, for untyped screenshot Blobs", () => {
+  it("names untyped Blobs from the stored content type, so an untyped annotated original is named png", () => {
     const declared = { ...screenshot("declared"), blob: new Blob(["jpeg"]), contentType: "image/jpeg" };
-    const untyped = { ...screenshot("untyped", true), blob: new Blob(["png"]), contentType: "" };
-    const snapshot = createFeedbackExport({ ...empty, screenshots: [declared, untyped] }, context);
+    // Capture stores the rendered PNG's type, so an untyped JPEG original from a provider cannot be identified.
+    const annotatedJpeg = { ...screenshot("annotated", true), originalBlob: new Blob(["jpeg"]), contentType: "image/png" };
+    const untyped = { ...screenshot("untyped"), blob: new Blob(["png"]), contentType: "" };
+    const snapshot = createFeedbackExport({ ...empty, screenshots: [declared, annotatedJpeg, untyped] }, context);
     expect(snapshot.payload.screenshots.map((shot) => [shot.filename, shot.originalFilename, shot.contentType])).toEqual([
       ["feedback-screenshot-1.jpg", undefined, "image/jpeg"],
-      ["feedback-screenshot-2.png", "feedback-screenshot-2-original.png", ""],
+      ["feedback-screenshot-2.png", "feedback-screenshot-2-original.png", "image/png"],
+      ["feedback-screenshot-3.png", undefined, ""],
     ]);
+  });
+
+  it("caps and sanitizes unknown image subtypes", () => {
+    expect(imageExtension(`image/x-${"long".repeat(20)}`)).toBe("x-longlonglonglo");
+    expect(imageExtension("image/vnd.ms-photo; q=1")).toBe("vnd-ms-photo");
+    expect(imageExtension("application/octet-stream")).toBe("png");
   });
 
   it("retains the exported metadata and blobs after the source draft changes", async () => {
