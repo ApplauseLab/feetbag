@@ -86,7 +86,42 @@ hostname needs an ACM certificate in `us-east-1`, a distribution alias, and DNS.
 
 ### Runtime and channels
 
-The AWS deploy script builds the runtime (or accepts an already tested `RUNTIME_FILE`), creates a private S3 bucket if needed, conditionally creates `releases/<git-sha>/index.js`, and writes `channels/<channel>.json`. S3 conditional creation prevents replacement even under concurrent publication. An identical retry is allowed; different bytes for the same SHA fail before channel promotion. `VERSION` must match the checked-out commit. Local builds require committed runtime sources.
+The AWS deploy script builds the runtime (or accepts an already tested `RUNTIME_FILE`), creates a private S3 bucket if needed, conditionally creates `releases/<git-sha>/index.js`, writes `channels/<channel>.json`, and then verifies delivery. S3 conditional creation prevents replacement even under concurrent publication. An identical retry is allowed; different bytes for the same SHA fail before channel promotion. `VERSION` must match the checked-out commit. Local builds require committed runtime sources.
+
+#### Delivery verification and automatic restoration
+
+Before overwriting the channel manifest, the script saves the current manifest
+as a restore point. If it cannot read it for any reason other than a missing
+key, the channel is left unchanged and the run fails. After writing the new
+manifest, it runs `scripts/verify-runtime-host.py` against
+`FEETBAG_RUNTIME_BASE_URL` for that channel with `--expected-sha256` set to the
+SHA-256 of the exact file it published (or, in promote-only mode, downloaded).
+This proves that the public origin serves the tested bytes, not merely that S3
+accepted them. The verifier also checks manifest content, CORS, HEAD, preflight,
+cache headers and missing-release responses, retrying briefly for propagation.
+
+If verification fails, the script writes the saved manifest back and exits
+non-zero with `Restored the previous manifest`. A failed run therefore leaves:
+
+- the new immutable release object (never deleted; harmless while unreferenced);
+- the channel pointing at its previous release, or, when the channel had no
+  previous manifest, still at the unverified release (reported explicitly);
+- a non-zero exit and a summary row stating the outcome.
+
+Restoration runs inside the same invocation, so in Actions it stays within the
+per-channel mutex. Presigned deployments have no public base URL and skip
+verification with a notice. Each run prints a Markdown summary (channel,
+version, artifact SHA-256, mode, verification outcome) and appends it to
+`$GITHUB_STEP_SUMMARY` when set.
+
+#### Promote-only: production promotion and rollback
+
+`PROMOTE_ONLY=true VERSION=<full-git-sha> CHANNEL=<channel>` repoints a channel
+at an already published release without building or checking out that commit.
+It downloads `releases/<VERSION>/index.js` (failing before touching the channel
+if it is missing), uses its SHA-256 as the expected digest, then writes and
+verifies the manifest exactly as above. It never uploads, so release objects
+are never overwritten or deleted. `REQUIRE_MAIN_HEAD` does not apply.
 
 ```sh
 AWS_PROFILE=YOUR_PROFILE FEETBAG_RUNTIME_BUCKET=YOUR_BUCKET FEETBAG_RUNTIME_BASE_URL=https://YOUR-DISTRIBUTION.cloudfront.net ./scripts/deploy-runtime-aws.sh
@@ -97,13 +132,16 @@ Environment variables:
 - `CHANNEL`, default `staging`.
 - `VERSION`, default current git SHA.
 - `RUNTIME_FILE`, optional prebuilt runtime. The caller must test this exact artifact; the script does not rebuild it.
-- `REQUIRE_MAIN_HEAD=true`, skips channel promotion if the source commit is no longer `origin/main`. Automatic Actions deployments enable this; explicit manual rollback does not.
+- `REQUIRE_MAIN_HEAD=true`, skips channel promotion if the source commit is no longer `origin/main`. Automatic Actions deployments enable this; manual dispatches do not.
+- `PROMOTE_ONLY=true`, promote an existing release (requires a full 40-character `VERSION`); see above.
 - `AWS_REGION`, default `eu-central-1`.
 - `FEETBAG_RUNTIME_BUCKET`, default `applauselab-feetbag-runtime-<account>-<region>`.
 - `FEETBAG_RUNTIME_BASE_URL`, required HTTPS origin unless presigning. Invalid/missing origins fail before publishing.
 - `PRESIGN_RUNTIME_URL=true` writes a presigned runtime URL into the channel manifest.
 - `PRESIGN_EXPIRES_IN`, default `43200` seconds.
 - `CLOUDFRONT_DISTRIBUTION_ID`, optional manifest invalidation target.
+- `SKIP_DELIVERY_VERIFICATION=true`, skips verification (and the workflow smoke test). Use only to bootstrap before the CloudFront origin serves the bucket.
+- `RUNTIME_VERIFIER`, verifier command (word-split), default `python3 scripts/verify-runtime-host.py`. Tests substitute a fake.
 
 For a quick private staging deployment without CloudFront, run:
 
@@ -115,8 +153,23 @@ The script prints a signed manifest URL. Host apps can pass that URL as `manifes
 
 The GitHub Actions workflow `Deploy Feetbag Runtime To AWS` uses the same script and expects `AWS_DEPLOY_ROLE_ARN` to be configured as a repository secret. It runs unit/integration tests, typecheck, and Chromium e2e before obtaining AWS credentials. The e2e server builds the runtime; publication uses those exact bytes. CI and deployment pin Bun 1.4.0 for repeatable builds.
 
+After a successful script run, the workflow runs a real-browser smoke test
+through the hosted manifest: `tests/smoke/hosted-runtime.smoke.ts` serves the
+locally built `dist/index.js` loader to a synthetic HTTPS page and mounts it
+with `manifestUrl` in both `import` and `fetch` modes, expecting the trigger and
+no `onLoadError`. Run it against any host with:
+
+```sh
+bun run build
+FEETBAG_SMOKE_MANIFEST_URL=https://feedback.example.com/channels/staging.json \
+  bunx playwright test --config tests/smoke/playwright.config.ts
+```
+
+The smoke test runs after verification; a smoke failure fails the workflow but
+does not restore the manifest (the verifier already proved the served bytes).
+
 Configure `AWS_REGION` and `FEETBAG_RUNTIME_BASE_URL` (and optionally
-`FEETBAG_RUNTIME_BUCKET`) as repository variables. Deployment skips repositories
+`FEETBAG_RUNTIME_BUCKET` and `SKIP_DELIVERY_VERIFICATION`) as repository variables. Deployment skips repositories
 without a base URL, so forks do not attempt to publish.
 Restrict the AWS OIDC role's audience to `sts.amazonaws.com` and its subject to
 `repo:YOUR_ORG/YOUR_REPO:ref:refs/heads/main`, rather than a repository wildcard.
@@ -124,26 +177,30 @@ This limits manual deployment to `main` as well; rollback from a different ref
 requires an explicitly authorized release path. Protect `main` and review
 workflow changes before merging them.
 
-Pushes to main publish `staging`. Promote production explicitly with
-`gh workflow run deploy-runtime-aws.yml --ref main -f channel=prod`. Both
-channels share immutable release objects; production promotion reruns checks
-and verifies identical bytes before reusing the release.
-
-After both channels are promoted, verify the expected merge SHA:
+Pushes to main publish and verify `staging`. Promote a verified release to
+production without rebuilding:
 
 ```sh
-python3 scripts/verify-runtime-host.py https://feedback.example.com <git-sha>
+gh workflow run deploy-runtime-aws.yml --ref main -f channel=prod -f version=<git-sha>
 ```
 
-This checks both manifests, runtime hashes, CORS/preflight, HEAD requests, cache
-headers, and missing-release responses. Also exercise the live loader in a real
-browser in both `import` and `fetch` modes before retiring an old endpoint.
+With `version` set, the workflow skips build and tests (the artifact was tested
+when it was published), runs the script with `PROMOTE_ONLY=true`, verifies the
+served bytes against the published release, and runs the smoke test. Without
+`version`, a manual dispatch rebuilds and republishes the checked-out commit.
+
+To check both channels serve the same release manually (read-only):
+
+```sh
+python3 scripts/verify-runtime-host.py https://feedback.example.com <git-sha> staging prod \
+  [--expected-sha256 <hex>] [--retries 5 --retry-delay 6]
+```
 
 Deployments serialize per channel without cancelling an active publisher. Because Actions does not guarantee queue order, automatic runs check the current main SHA immediately before channel promotion. A stale run may create its immutable release, but cannot move the channel backwards.
 
-For deliberate rollback, manually dispatch this workflow on the desired commit/ref with the target channel. This still runs verification and uses the channel mutex, but deliberately bypasses the main-head guard. A release whose existing bytes differ from the rebuild is rejected; restoring an older artifact must never overwrite that release key.
+For deliberate rollback, dispatch promote-only with the older release SHA, e.g. `-f channel=staging -f version=<older-sha>`. It uses the channel mutex, bypasses the main-head guard, and reuses the published bytes, so it does not depend on reproducing a historical build. A later push to main moves `staging` forward again.
 
-Publication and proxy behavior are tested without AWS access by `python3 -B -m unittest discover -s tests/deployment -v` (also included in `bun run test`). Proxy errors and manifests use `no-store`; only successful JavaScript responses use immutable caching. Proxy source changes require a separate Lambda code deployment, not just runtime publication.
+Publication, verification (against an in-process fixture host) and proxy behavior are tested without AWS access by `python3 -B -m unittest discover -s tests/deployment -v` (also included in `bun run test`). Proxy errors and manifests use `no-store`; only successful JavaScript responses use immutable caching. Proxy source changes require a separate Lambda code deployment, not just runtime publication.
 
 ## Legacy Lambda Compatibility
 

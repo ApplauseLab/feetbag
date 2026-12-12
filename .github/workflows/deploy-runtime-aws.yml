@@ -7,6 +7,10 @@ on:
         description: Runtime channel to update
         required: true
         default: staging
+      version:
+        description: Full SHA of an already published release to promote or roll back to (skips build and tests)
+        required: false
+        default: ''
   push:
     branches:
       - main
@@ -29,13 +33,19 @@ jobs:
         with:
           bun-version: '1.4.0'
       - run: bun install --frozen-lockfile
-      - run: bun run test
-      - run: bun run typecheck
+      - if: ${{ !inputs.version }}
+        run: bun run test
+      - if: ${{ !inputs.version }}
+        run: bun run typecheck
       - run: bun run test:e2e:install
       # The e2e web server builds dist once. Publish those exact tested bytes.
-      - run: bun run test:e2e
+      - if: ${{ !inputs.version }}
+        run: bun run test:e2e
         env:
           CI: 'true'
+      # Promotion reuses the published runtime; only the smoke test's loader is built.
+      - if: ${{ inputs.version }}
+        run: bun run build
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
@@ -43,7 +53,8 @@ jobs:
       - name: Deploy runtime
         env:
           CHANNEL: ${{ github.event.inputs.channel || 'staging' }}
-          VERSION: ${{ github.sha }}
+          VERSION: ${{ inputs.version || github.sha }}
+          PROMOTE_ONLY: ${{ inputs.version && 'true' || 'false' }}
           RUNTIME_FILE: dist/runtime/index.js
           REQUIRE_MAIN_HEAD: ${{ github.event_name == 'push' }}
           AWS_REGION: ${{ vars.AWS_REGION || 'eu-central-1' }}
@@ -51,5 +62,13 @@ jobs:
           FEETBAG_RUNTIME_BASE_URL: ${{ vars.FEETBAG_RUNTIME_BASE_URL }}
           PRESIGN_RUNTIME_URL: ${{ vars.PRESIGN_RUNTIME_URL || 'false' }}
           PRESIGN_EXPIRES_IN: ${{ vars.PRESIGN_EXPIRES_IN || '43200' }}
+          SKIP_DELIVERY_VERIFICATION: ${{ vars.SKIP_DELIVERY_VERIFICATION || 'false' }}
           CLOUDFRONT_DISTRIBUTION_ID: ${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}
         run: ./scripts/deploy-runtime-aws.sh
+      - name: Smoke test hosted runtime in Chromium
+        if: ${{ vars.PRESIGN_RUNTIME_URL != 'true' && vars.SKIP_DELIVERY_VERIFICATION != 'true' }}
+        env:
+          CI: 'true'
+          CHANNEL: ${{ github.event.inputs.channel || 'staging' }}
+          FEETBAG_RUNTIME_BASE_URL: ${{ vars.FEETBAG_RUNTIME_BASE_URL }}
+        run: FEETBAG_SMOKE_MANIFEST_URL="${FEETBAG_RUNTIME_BASE_URL%/}/channels/${CHANNEL}.json" bunx playwright test --config tests/smoke/playwright.config.ts

@@ -10,4 +10,4 @@ it("enforces publication and proxy contracts without AWS access", async () => {
   ]);
   if (status !== 0) throw new Error(output + errors);
   expect(status).toBe(0);
-}, 30_000);
+}, 120_000);
