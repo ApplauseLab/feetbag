@@ -106,8 +106,9 @@ Browser heap metrics were not used as a proxy for Blob-backed resident memory.
   worker, with explicit cancellation/lifetime tests and transfer/backpressure design.
 - ZIP entries use method 0 (stored), with no compression or ZIP64 support. Size
   and offset fields are 32-bit; entry counts and UTF-8 name lengths are 16-bit.
-  Names set the UTF-8 flag (bit 11). The writer rejects archives beyond these
-  limits with `ZipLimitError` from Blob sizes, before reading any bytes. Browser
+  Names set the UTF-8 flag (bit 11). The writer rejects archives that reach these
+  limits (all-ones counts, sizes and offsets are ZIP64 sentinels) with
+  `ZipLimitError` from Blob sizes, before reading any bytes. Browser
   memory/storage limits may be reached much earlier. “Multiple artifacts” does
   not mean unlimited archive size.
 - Streaming download support, ZIP64, compression, and worker

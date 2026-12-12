@@ -37,19 +37,21 @@ const MAX_16 = 0xffff;
 const MAX_32 = 0xffffffff;
 
 // Checked from Blob sizes before any bytes are read, so oversized exports fail fast.
+// All-ones counts, sizes and offsets are ZIP64 sentinels, so the classic maximum is one less.
 function assertZipLimits(files: ZipFileEntry[], names: Uint8Array[]) {
-  if (files.length > MAX_16) throw new ZipLimitError(`ZIP cannot hold ${files.length} entries (limit ${MAX_16}).`);
+  if (files.length >= MAX_16) throw new ZipLimitError(`ZIP entry count ${files.length} reaches the classic limit (max ${MAX_16 - 1}).`);
   let offset = 0;
   let centralSize = 0;
   for (const [index, { path, blob }] of files.entries()) {
     const name = names[index]!;
-    if (name.byteLength > MAX_16) throw new ZipLimitError(`ZIP entry name is ${name.byteLength} bytes (limit ${MAX_16}): ${path.slice(0, 80)}`);
-    if (blob.size > MAX_32) throw new ZipLimitError(`ZIP entry ${path} is ${blob.size} bytes (limit ${MAX_32}).`);
-    if (offset > MAX_32) throw new ZipLimitError(`ZIP entry ${path} starts beyond the ${MAX_32}-byte offset limit.`);
+    if (name.byteLength > MAX_16) throw new ZipLimitError(`ZIP entry name is ${name.byteLength} bytes (max ${MAX_16}): ${path.slice(0, 80)}`);
+    if (blob.size >= MAX_32) throw new ZipLimitError(`ZIP entry size of ${path} is ${blob.size} bytes (max ${MAX_32 - 1}).`);
+    if (offset >= MAX_32) throw new ZipLimitError(`ZIP local header offset of ${path} reaches the classic limit (max ${MAX_32 - 1}).`);
     offset += 30 + name.byteLength + blob.size;
     centralSize += 46 + name.byteLength;
   }
-  if (offset > MAX_32 || centralSize > MAX_32) throw new ZipLimitError(`ZIP central directory exceeds the ${MAX_32}-byte offset/size limit.`);
+  if (offset >= MAX_32) throw new ZipLimitError(`ZIP central directory offset reaches the classic limit (max ${MAX_32 - 1}).`);
+  if (centralSize >= MAX_32) throw new ZipLimitError(`ZIP central directory size reaches the classic limit (max ${MAX_32 - 1}).`);
 }
 
 // General-purpose bit 11: entry names are UTF-8, not CP437.
