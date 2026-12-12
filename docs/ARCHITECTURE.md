@@ -21,12 +21,13 @@ The host learns `mountFeedbackWidget(config): MountedFeedbackWidget`, then calls
 
 | Module | Owns | Caller does not coordinate |
 | --- | --- | --- |
-| `widget/mount.ts` | Panel/editor text, expansion, DOM media views, selection UI, screenshot operation lifetime | Committed collection mutation, attachment URL release, persisted snapshots, removal Undo data |
+| `widget/mount.ts` | Panel/editor text, expansion, DOM media views, selection UI | Committed collection mutation, attachment URL release, persisted snapshots, removal Undo data, screenshot operation lifetime |
 | `widget/theme.ts` | Theme token sets scoped by `data-afw-theme` on independently mounted surfaces | Global class-substring token overrides between widgets |
 | `draft/model.ts` | Committed items, mutation rules, active media IDs, frozen owned metadata, removal Undo, attachment URLs | URL reachability across live/undo state, partial hydration cleanup, stale screenshot replacement |
 | `draft/persistence.ts` | Hydration/save ordering, edit version, storage-error/conflict messages, successful-clear callback ordering | Whether hydration can overwrite an early edit or a completed clear can erase a later edit |
 | `draft-store.ts` | IndexedDB schema, active-session lookup, per-key write queue, optimistic revisions/tombstones | IndexedDB transactions and inter-widget lost-update detection |
 | `recording/session.ts` | Recording phases, acquired streams, audio mixer, recorder, toolbar/overlay, result identity, cleanup | Provisional-resource unwinding or late recorder events |
+| `capture/screenshot-operation.ts` | Screenshot capture/edit exclusivity, abort, acquisition, area selection, crop, annotation, composition, capture page, stale-result rejection, error messages, capture-owner release | Liveness checks after each await, obsolete finalizers, discarding late composition |
 | `capture/screen-capture.ts` | Shared still-capture acquisition with owner tokens and fresh-frame waiting | Reusing or releasing a screenshot stream across mounts |
 | `annotation/canvas.ts` | Tools, pointer ownership, gesture previews, committed annotations, selection, text editor, annotation Undo | Gesture lifecycle and manipulation history |
 | `annotation/screenshot-editor.ts` | Screenshot-specific annotation view, temporary image URL, save/cancel/abort | Full-page editor DOM teardown |
@@ -68,10 +69,13 @@ in place so typing and IME composition do not lose their DOM node.
 
 ### Capture And Recording
 
-Screenshot capture/edit has one abortable operation per mount. Its continuations
-check liveness after async work, especially before allocating/committing results.
-Clear/unmount invalidate it; an obsolete finalizer cannot reopen a newer operation's
+Screenshot capture/edit has one abortable operation per mount, owned by
+`capture/screenshot-operation.ts`. Its continuations check liveness after async work,
+especially before handing a result to the widget's commit callbacks. Clear cancels it
+and unmount disposes it; an obsolete finalizer cannot reopen a newer operation's
 panel. Composition may finish internally after cancellation, but its result is discarded.
+The widget supplies only surface hide/show, current-state lookup, commit, error, and
+settle callbacks; it keeps the screenshot choices, expansion, and open state.
 
 Still screenshots can share a capture stream through owner tokens. Recordings
 acquire dedicated streams instead. The recording session owns `starting`,
@@ -108,6 +112,7 @@ separate from runtime promotion.
 | Cross-artifact export integration | `tests/widget-export.test.ts` |
 | Shared harnesses | `tests/harness/{widget,canvas,screenshot,export,recording,wait}.ts` |
 | Editor preservation/late composition | `tests/editor-lifecycle.test.ts` |
+| Screenshot operation exclusivity/abort/stale results | `tests/screenshot-operation.test.ts` |
 | Committed model, storage ordering/conflicts | `tests/draft-model.test.ts`, `tests/draft-persistence.test.ts`, `tests/draft-store.test.ts` |
 | Annotation mechanics, recording session | `tests/annotation-*.test.ts`, `tests/recording-session.test.ts` |
 | Export snapshot and ZIP interoperability | `tests/export-package.test.ts`, `tests/zip.test.ts` |
