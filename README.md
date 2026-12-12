@@ -50,7 +50,7 @@ Setting `enabled: false` skips loading entirely. `loadTimeoutMs` (default 8000) 
 
 Fetch-mode module blob URLs are released after import, failure, or cancellation. Native JavaScript module evaluation cannot itself be cancelled: a timed-out module may still execute its top-level code, but the loader will not mount it. Loader changes require updating the installed package; hosted runtime deployment alone does not update the loader.
 
-If the runtime implements a loader protocol the installed package does not support, the loader does not mount it and reports `FeetbagRuntimeIncompatibleError` through `onLoadError`: upgrade the package or select a compatible channel. A manifest may declare an optional numeric `protocol` so the loader refuses before downloading the runtime. Existing channels stay compatible with every published loader; see [ADR 0002](docs/adr/0002-loader-runtime-protocol.md).
+If the runtime implements a loader protocol the installed package does not support, the loader does not mount it and reports `FeetbagRuntimeIncompatibleError` through `onLoadError`: upgrade the package or select a compatible channel. A manifest may declare an optional numeric `protocol` so the loader refuses before downloading the runtime. Compatibility verification covers the current loader and runtime; see [ADR 0002](docs/adr/0002-loader-runtime-protocol.md).
 
 There is no default runtime host. Supply `manifestUrl` or `runtimeUrl`; missing
 configuration reports an error through `onLoadError` without making a network

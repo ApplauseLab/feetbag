@@ -42,11 +42,29 @@ One-time setup before the first real publish (until it exists, the workflow's
 `main`-only check is advisory, because a dispatch runs the workflow file from the
 chosen ref):
 
-1. In the GitHub repository settings, create the `npm` environment, restrict its
-   deployment branches to `main`, and add required reviewers.
-2. On npmjs.com, configure a trusted publisher for `@applauselab/feetbag` pinned
-   to this repository, workflow file `release-package.yml`, and environment `npm`.
-3. Only if trusted publishing is unavailable, store an automation token as the
-   `NPM_TOKEN` secret of the `npm` environment (not as a repository secret).
+1. The repository must be public for the workflow's `--provenance` publication.
+   npm does not support provenance from private repositories.
+2. In the GitHub repository settings, create the `npm` environment, restrict its
+   deployment branches to `main`, and add required reviewers where supported.
+3. Confirm npm organization membership permits publishing under `@applauselab`.
+   For a new package, first run the workflow with `dry_run=true`, download its
+   `package-tarball` artifact, and publish that exact `.tgz` using an interactive
+   `npm login` followed by `npm publish <tarball> --access public --ignore-scripts`.
+   This bootstrap publishes publicly without provenance; it creates the package
+   whose settings are needed for trusted publishing.
+4. On npmjs.com, configure a GitHub Actions trusted publisher with organization
+   `ApplauseLab`, repository `feetbag`, workflow filename `release-package.yml`,
+   and environment `npm`. Enable the allowed action for direct `npm publish`.
+   No npm token is required. A new publisher must complete its first successful
+   publication within two days, so configure it when the next version is ready.
+5. For subsequent releases, merge a version bump into `main` and dispatch the
+   workflow with `dry_run=false`. An already-published version cannot be reused.
+6. Only if trusted publishing is unavailable, store a short-lived granular token
+   with the required package write permission and CI-compatible 2FA settings as
+   the `NPM_TOKEN` secret of the `npm` environment (not a repository secret).
+   This fallback does not remove the public-repository requirement for provenance.
+
+See npm's [trusted publishing documentation](https://docs.npmjs.com/trusted-publishers/)
+for current requirements and publisher expiry rules.
 
 Contributions are licensed under the repository's MIT licence.
