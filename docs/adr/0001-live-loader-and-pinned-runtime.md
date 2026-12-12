@@ -114,7 +114,8 @@ does not change that privacy model.
   load a newer runtime than the one that existed when the package was
   published.
 - Runtime compatibility must therefore preserve the loader-to-runtime
-  `mountFeedbackWidget(config)` interface.
+  `mountFeedbackWidget(config)` interface. [ADR 0002](0002-loader-runtime-protocol.md)
+  names that contract and tests it against frozen released loaders.
 - Publishing from an uncommitted worktree breaks artifact traceability and must
   not become the normal release process.
 

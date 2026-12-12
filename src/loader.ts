@@ -1,4 +1,5 @@
 import type { FeedbackWidgetConfig, MountedFeedbackWidget } from "./index";
+import { feetbagRuntimeProtocol } from "./protocol";
 
 export type {
   FeedbackElementComment,
@@ -26,10 +27,24 @@ export interface LiveFeedbackWidgetConfig extends FeedbackWidgetConfig {
 interface RuntimeManifest {
   readonly version: string;
   readonly runtimeUrl: string;
+  readonly protocol?: number;
 }
 
 interface FeetbagRuntimeModule {
   readonly mountFeedbackWidget: (config: FeedbackWidgetConfig) => MountedFeedbackWidget;
+  readonly feetbagRuntimeProtocol?: unknown;
+}
+
+const supportedProtocols: readonly number[] = [feetbagRuntimeProtocol];
+
+/** The selected runtime implements a loader contract this installed package cannot drive. */
+export class FeetbagRuntimeIncompatibleError extends Error {
+  override readonly name = "FeetbagRuntimeIncompatibleError";
+  readonly supportedProtocols = supportedProtocols;
+
+  constructor(readonly runtimeProtocol: unknown, source: string) {
+    super(`Feetbag runtime protocol ${String(runtimeProtocol)} from ${source} is not supported by this loader (supports ${supportedProtocols.join(", ")}). Upgrade @applauselab/feetbag, or point manifestUrl/runtimeUrl at a channel that serves a compatible runtime.`);
+  }
 }
 
 export function mountFeedbackWidget(config: LiveFeedbackWidgetConfig): MountedFeedbackWidget {
@@ -72,6 +87,8 @@ async function loadRuntime(config: LiveFeedbackWidgetConfig, signal: AbortSignal
     const importUrl = blobUrl ?? runtimeUrl;
     // Native import cannot be cancelled, but a timed-out/disposed load must never mount later.
     const runtime = await abortable(import(/* @vite-ignore */ importUrl), signal) as Partial<FeetbagRuntimeModule>;
+    // Runtimes published before the export existed implement protocol 1.
+    assertSupportedProtocol(runtime.feetbagRuntimeProtocol ?? 1, runtimeUrl);
     if (typeof runtime.mountFeedbackWidget !== "function") throw new Error(`Feetbag runtime is missing mountFeedbackWidget: ${runtimeUrl}`);
     return runtime as FeetbagRuntimeModule;
   } finally {
@@ -105,8 +122,15 @@ async function fetchManifest(config: LiveFeedbackWidgetConfig, signal: AbortSign
     if (!response.ok) throw new Error(`Feetbag manifest request failed: ${response.status}`);
     const manifest = await response.json() as Partial<RuntimeManifest>;
     if (!manifest.version || !manifest.runtimeUrl) throw new Error("Feetbag manifest is missing version or runtimeUrl");
+    if (manifest.protocol !== undefined && typeof manifest.protocol !== "number") throw new Error("Feetbag manifest protocol must be a number");
+    // Optional early refusal before any runtime code is requested; the runtime export stays authoritative.
+    if (manifest.protocol !== undefined) assertSupportedProtocol(manifest.protocol, manifestUrl);
     return { version: manifest.version, runtimeUrl: manifest.runtimeUrl };
   });
+}
+
+function assertSupportedProtocol(protocol: unknown, source: string) {
+  if (!supportedProtocols.includes(protocol as number)) throw new FeetbagRuntimeIncompatibleError(protocol, source);
 }
 
 /** Caller cancellation and widget ownership both apply; neither can override the other. */

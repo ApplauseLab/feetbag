@@ -16,6 +16,8 @@ The host learns `mountFeedbackWidget(config): MountedFeedbackWidget`, then calls
   cannot permit remote code or want updates tied to their own deployments.
 - The loader and pinned runtime share the same interface. See
   [ADR 0001](adr/0001-live-loader-and-pinned-runtime.md) and [Hosted Runtime](HOSTED-RUNTIME.md).
+- `src/protocol.ts`: loader-to-runtime protocol version, checked by the loader and
+  exported by the runtime; see [ADR 0002](adr/0002-loader-runtime-protocol.md).
 
 ## Ownership Map
 
@@ -119,7 +121,8 @@ separate from runtime promotion.
 | Committed model, storage ordering/conflicts | `tests/draft-model.test.ts`, `tests/draft-persistence.test.ts`, `tests/draft-store.test.ts` |
 | Annotation mechanics, recording session | `tests/annotation-*.test.ts`, `tests/recording-session.test.ts` |
 | Export snapshot and ZIP interoperability | `tests/export-package.test.ts`, `tests/zip.test.ts` |
-| Loader behavior | `tests/loader.test.ts`, `tests/loader-lifecycle.test.ts` |
+| Loader behavior | `tests/loader.test.ts`, `tests/loader-lifecycle.test.ts`, `tests/loader-protocol.test.ts` |
+| Released loaders against the candidate runtime | `e2e/loader-compatibility.spec.ts` with `tests/fixtures/loaders/` |
 | Independent widget/overlay themes | `e2e/theme.spec.ts` |
 | Publication/proxy invariants | `tests/deployment/`, invoked by `tests/deployment.test.ts` |
 | Real Chromium flows | `e2e/` with fake media devices; Playwriter for targeted real-browser checks |
