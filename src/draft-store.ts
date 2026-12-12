@@ -19,6 +19,13 @@ export class FeedbackDraftConflictError extends Error {
   }
 }
 
+export class FeedbackDraftClosedError extends Error {
+  constructor(readonly versionChanged: boolean) {
+    super(versionChanged ? "Feedback storage was upgraded or removed by another page." : "Feedback storage is closed.");
+    this.name = "FeedbackDraftClosedError";
+  }
+}
+
 export interface FeedbackDraftIdentity {
   readonly origin: string;
   readonly projectKey: string;
@@ -31,44 +38,75 @@ export interface FeedbackDraftStore<T> {
   readonly load: () => Promise<T | null>;
   readonly save: (value: T) => Promise<void>;
   readonly clear: () => Promise<void>;
+  /** Settles operations already started on this store, then releases its connection. */
+  readonly close: () => Promise<void>;
 }
 
 const writeQueues = new Map<string, Promise<void>>();
 
 export async function openFeedbackDraft<T>(identity: FeedbackDraftIdentity): Promise<FeedbackDraftStore<T>> {
-  const database = await openDatabase();
+  const opened = await openDatabase();
   const namespace = JSON.stringify([identity.origin, identity.projectKey, identity.environment]);
   const explicitSessionId = normalizedSessionId(identity.reviewSessionId);
-  const activeDraft = await getOrCreateActiveDraft(database, namespace, explicitSessionId);
+  const activeDraft = await getOrCreateActiveDraft(opened, namespace, explicitSessionId).catch((cause) => {
+    opened.close();
+    throw cause;
+  });
   const draftKey = JSON.stringify([namespace, activeDraft.id]);
   let loadedRevision: number | null = null;
+  let database: IDBDatabase | null = opened;
+  let closedError: FeedbackDraftClosedError | null = null;
+  let closing: Promise<void> | null = null;
+  let started: Promise<unknown> = Promise.resolve();
+
+  const release = (error: FeedbackDraftClosedError) => {
+    closedError ??= error;
+    database?.close();
+    database = null;
+  };
+  // An open connection blocks upgrades in every tab. Yield it; in-flight transactions still finish.
+  opened.onversionchange = () => release(new FeedbackDraftClosedError(true));
+
+  const connection = () => {
+    if (!database) throw closedError;
+    return database;
+  };
+
+  const track = <R>(operation: () => Promise<R>) => {
+    const refusal = closedError ?? (closing && new FeedbackDraftClosedError(false));
+    if (refusal) return Promise.reject(refusal);
+    const result = operation();
+    started = Promise.allSettled([started, result]);
+    return result;
+  };
 
   const readDraft = async () => {
-    const stored = await getValue<StoredDraft<T>>(database, DRAFT_STORE, draftKey);
+    const stored = await getValue<StoredDraft<T>>(connection(), DRAFT_STORE, draftKey);
     loadedRevision = storedRevision(stored);
     return stored?.schemaVersion === DRAFT_SCHEMA_VERSION && !stored.deleted ? stored.value ?? null : null;
   };
 
-  const load = async () => {
+  const load = () => track(async () => {
     await pendingWrite(draftKey);
     return readDraft();
-  };
+  });
 
-  const mutate = (deleted: boolean, value?: T) => enqueueWrite(draftKey, async () => {
+  const mutate = (deleted: boolean, value?: T) => track(() => enqueueWrite(draftKey, async () => {
     if (loadedRevision === null) await readDraft();
-    loadedRevision = await writeDraft(database, draftKey, loadedRevision!, {
+    loadedRevision = await writeDraft(connection(), draftKey, loadedRevision!, {
       schemaVersion: DRAFT_SCHEMA_VERSION,
       reviewSessionId: activeDraft.reviewSessionId,
       deleted,
       value,
     });
-  });
+  }));
 
   return {
     reviewSessionId: activeDraft.reviewSessionId,
     load,
     save: (value) => mutate(false, value),
     clear: () => mutate(true),
+    close: () => closing ??= started.then(() => release(new FeedbackDraftClosedError(false))),
   };
 }
 
@@ -99,14 +137,19 @@ function openDatabase(): Promise<IDBDatabase> {
   if (typeof indexedDB === "undefined") return Promise.reject(new Error("IndexedDB is unavailable."));
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DATABASE_NAME, DATABASE_VERSION);
+    let abandoned = false;
     request.onupgradeneeded = () => {
       const database = request.result;
       if (!database.objectStoreNames.contains(DRAFT_STORE)) database.createObjectStore(DRAFT_STORE);
       if (!database.objectStoreNames.contains(ACTIVE_DRAFT_STORE)) database.createObjectStore(ACTIVE_DRAFT_STORE);
     };
-    request.onsuccess = () => resolve(request.result);
+    // A blocked open can still succeed later; nobody owns that connection.
+    request.onsuccess = () => abandoned ? request.result.close() : resolve(request.result);
     request.onerror = () => reject(request.error ?? new Error("Could not open feedback storage."));
-    request.onblocked = () => reject(new Error("Feedback storage upgrade was blocked."));
+    request.onblocked = () => {
+      abandoned = true;
+      reject(new Error("Feedback storage upgrade was blocked."));
+    };
   });
 }
 

@@ -2,6 +2,8 @@ import { describe, expect, it } from "bun:test";
 import { createDraftPersistence } from "../src/draft/persistence";
 import { openFeedbackDraft } from "../src/draft-store";
 import type { FeedbackDraft } from "../src/draft/items";
+import { trackConnections, upgradeDraftDatabase } from "./harness/indexeddb";
+import { waitUntil } from "./harness/wait";
 
 const identity = { origin: "https://example.test", projectKey: "test", environment: "staging", reviewSessionId: "review" };
 const empty: FeedbackDraft = { elementComments: [], screenshots: [], recordings: [], activeRecordingId: null, activeScreenshotId: null };
@@ -92,14 +94,54 @@ describe("draft persistence", () => {
   });
 
   it("persists early edits even when disposed before hydration finishes, without notifying the view", async () => {
+    const connections = trackConnections();
     let changes = 0;
     const persistence = createDraftPersistence({ identity, snapshot: () => edited, onHydrate: () => { changes++; }, onChange: () => { changes++; } });
     persistence.save();
     persistence.dispose();
     await persistence.ready;
+    await waitUntil(() => connections.open() === 0);
     expect(changes).toBe(0);
     const stored = await openFeedbackDraft<FeedbackDraft>(identity);
     expect(await stored.load()).toEqual(edited);
+  });
+
+  it("releases storage after a save in flight at disposal", async () => {
+    const connections = trackConnections();
+    let current = empty;
+    const persistence = createDraftPersistence({ identity, snapshot: () => current, onHydrate: () => undefined, onChange: () => undefined });
+    await persistence.ready;
+    current = edited;
+    persistence.save();
+    persistence.dispose();
+    await waitUntil(() => connections.open() === 0);
+    const stored = await openFeedbackDraft<FeedbackDraft>(identity);
+    expect(await stored.load()).toEqual(edited);
+  });
+
+  it("releases storage disposed during hydration so repeated mounts never block an upgrade", async () => {
+    const connections = trackConnections();
+    for (let cycle = 0; cycle < 3; cycle += 1) {
+      const persistence = createDraftPersistence({ identity, snapshot: () => empty, onHydrate: () => undefined, onChange: () => undefined });
+      persistence.dispose();
+      await persistence.ready;
+    }
+    await waitUntil(() => connections.opened() === 3 && connections.open() === 0);
+    expect(await upgradeDraftDatabase()).toBe("upgraded");
+  });
+
+  it("warns when an upgrade elsewhere closes storage, keeping the live draft", async () => {
+    let current = empty;
+    const persistence = createDraftPersistence({ identity, snapshot: () => current, onHydrate: () => undefined, onChange: () => undefined });
+    try {
+      await persistence.ready;
+      expect(await upgradeDraftDatabase()).toBe("upgraded");
+      current = edited;
+      persistence.save();
+      await waitUntil(() => persistence.error() !== null);
+      expect(persistence.error()).toBe("Feedback storage was updated by another page. Keep this page open and export before reloading.");
+      expect(current).toEqual(edited);
+    } finally { persistence.dispose(); }
   });
 
   it("rejects clearing a draft overwritten by another widget", async () => {
