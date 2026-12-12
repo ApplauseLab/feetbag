@@ -3,14 +3,21 @@ export interface ZipFileEntry {
   readonly blob: Blob;
 }
 
+/** The archive would exceed classic (non-ZIP64) field widths and be unreadable. */
+export class ZipLimitError extends Error {
+  override name = "ZipLimitError";
+}
+
 export async function createZip(files: ZipFileEntry[]) {
   const encoder = new TextEncoder();
+  const names = files.map((file) => encoder.encode(file.path));
+  assertZipLimits(files, names);
   const localParts: BlobPart[] = [];
   const centralParts: ArrayBuffer[] = [];
   let offset = 0;
 
-  for (const file of files) {
-    const name = encoder.encode(file.path);
+  for (const [index, file] of files.entries()) {
+    const name = names[index]!;
     const data = new Uint8Array(await file.blob.arrayBuffer());
     const crc = crc32(data);
     const localHeader = zipLocalHeader(name, crc, data.byteLength);
@@ -26,12 +33,34 @@ export async function createZip(files: ZipFileEntry[]) {
   return new Blob([...localParts, ...centralParts, end], { type: "application/zip" });
 }
 
+const MAX_16 = 0xffff;
+const MAX_32 = 0xffffffff;
+
+// Checked from Blob sizes before any bytes are read, so oversized exports fail fast.
+function assertZipLimits(files: ZipFileEntry[], names: Uint8Array[]) {
+  if (files.length > MAX_16) throw new ZipLimitError(`ZIP cannot hold ${files.length} entries (limit ${MAX_16}).`);
+  let offset = 0;
+  let centralSize = 0;
+  for (const [index, { path, blob }] of files.entries()) {
+    const name = names[index]!;
+    if (name.byteLength > MAX_16) throw new ZipLimitError(`ZIP entry name is ${name.byteLength} bytes (limit ${MAX_16}): ${path.slice(0, 80)}`);
+    if (blob.size > MAX_32) throw new ZipLimitError(`ZIP entry ${path} is ${blob.size} bytes (limit ${MAX_32}).`);
+    if (offset > MAX_32) throw new ZipLimitError(`ZIP entry ${path} starts beyond the ${MAX_32}-byte offset limit.`);
+    offset += 30 + name.byteLength + blob.size;
+    centralSize += 46 + name.byteLength;
+  }
+  if (offset > MAX_32 || centralSize > MAX_32) throw new ZipLimitError(`ZIP central directory exceeds the ${MAX_32}-byte offset/size limit.`);
+}
+
+// General-purpose bit 11: entry names are UTF-8, not CP437.
+const UTF8_NAMES = 0x0800;
+
 function zipLocalHeader(name: Uint8Array, crc: number, size: number) {
   const buffer = new ArrayBuffer(30 + name.byteLength);
   const view = new DataView(buffer);
   view.setUint32(0, 0x04034b50, true);
   view.setUint16(4, 20, true);
-  view.setUint16(6, 0, true);
+  view.setUint16(6, UTF8_NAMES, true);
   view.setUint16(8, 0, true);
   view.setUint16(10, 0, true);
   view.setUint16(12, 0, true);
@@ -50,7 +79,7 @@ function zipCentralHeader(name: Uint8Array, crc: number, size: number, offset: n
   view.setUint32(0, 0x02014b50, true);
   view.setUint16(4, 20, true);
   view.setUint16(6, 20, true);
-  view.setUint16(8, 0, true);
+  view.setUint16(8, UTF8_NAMES, true);
   view.setUint16(10, 0, true);
   view.setUint16(12, 0, true);
   view.setUint16(14, 0, true);

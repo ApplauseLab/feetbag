@@ -1,5 +1,7 @@
 import { afterEach, expect, it } from "bun:test";
 import { mountFeedbackWidget } from "../src/index";
+import { createFeedbackExport } from "../src/export/package";
+import { feedbackExportActions } from "../src/widget/share";
 import { clickButton, hasButton, setValue } from "./harness/widget";
 import { waitUntil } from "./harness/wait";
 import { textFile, unzip } from "./harness/export";
@@ -105,4 +107,22 @@ it("downloads the complete ZIP when Chrome denies native sharing despite canShar
   expect(JSON.parse(textFile(await unzip(download!), "feedback.json")).elementComments).toHaveLength(1);
   expect(hasButton("Export 1 item")).toBe(true);
   widget.unmount();
+});
+
+it("explains how to recover when feedback exceeds ZIP limits", async () => {
+  const snapshot = createFeedbackExport({ screenshots: [], recordings: [], elementComments: [], selectedElement: null, activeScreenshotId: null }, {
+    projectKey: "share-test", environment: "test", reviewSessionId: "review", release: null,
+    url: "https://example.test/", path: "/", createdAt: "2026-01-01T00:00:00.000Z",
+    page: { title: "", origin: "https://example.test", route: "/", pathname: "/", search: "", hash: "", referrer: "" },
+    browser: { userAgent: "test", language: "en", viewport: { width: 1, height: 1 }, screen: { width: 1, height: 1 }, timezone: "UTC" },
+  });
+  // A Blob-like stub reports a 4 GiB size without allocating it.
+  const huge = { size: 2 ** 32, type: "video/webm", arrayBuffer: () => { throw new Error("must not read"); } } as unknown as Blob;
+  const actions = feedbackExportActions({ ...snapshot, files: [...snapshot.files, { path: "recordings/huge.webm", blob: huge }] }, () => {}, () => {});
+  document.body.append(actions);
+  await ready();
+  expect(actions.textContent).toContain("Feedback is too large for one ZIP. Press Escape, then remove large items or download them individually.");
+  expect(actions.textContent).not.toContain("Could not prepare feedback");
+  expect([...actions.querySelectorAll("button")].every((button) => button.disabled)).toBe(true);
+  actions.remove();
 });

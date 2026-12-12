@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { crc32 } from "node:zlib";
-import { createZip } from "../src/export/zip";
+import { createZip, ZipLimitError, type ZipFileEntry } from "../src/export/zip";
 
 describe("createZip", () => {
   it("writes stored entries that the central directory locates and checksums", async () => {
@@ -27,6 +27,44 @@ describe("createZip", () => {
       expect(entry.crc).toBe(crc32(expected));
       expect(entry.localCrc).toBe(entry.crc);
     }
+  });
+
+  it("is readable by an independent ZIP reader with UTF-8 names and valid CRCs", async () => {
+    const files = [{ path: "feedback.json", text: "{}" }, { path: "screenshots/снимок-1.png", text: "пиксели 🖼" }];
+    const zip = await createZip(files.map((file) => ({ path: file.path, blob: new Blob([file.text]) })));
+    const script = [
+      "import json, sys, zipfile",
+      "z = zipfile.ZipFile(sys.argv[1])",
+      "print(json.dumps({'bad': z.testzip(), 'entries': [[i.filename, i.flag_bits & 0x800, z.read(i).decode()] for i in z.infolist()]}))",
+    ].join("\n");
+    const path = `${process.env.TMPDIR ?? "/tmp"}/feetbag-zip-${process.pid}-${Date.now()}.zip`;
+    await Bun.write(path, zip);
+    try {
+      const result = Bun.spawnSync(["python3", "-I", "-c", script, path]);
+      expect(result.stderr.toString()).toBe("");
+      expect(JSON.parse(result.stdout.toString())).toEqual({ bad: null, entries: files.map((file) => [file.path, 0x800, file.text]) });
+    } finally {
+      await Bun.file(path).delete();
+    }
+  });
+
+  it("rejects archives beyond classic ZIP limits before reading any entry", async () => {
+    let reads = 0;
+    const stub = (size: number) => ({ size, type: "", arrayBuffer: async () => { reads += 1; return new ArrayBuffer(0); } }) as unknown as Blob;
+    const entry = (path: string, size = 0): ZipFileEntry => ({ path, blob: stub(size) });
+    const cases: [string, ZipFileEntry[]][] = [
+      ["entries", Array.from({ length: 0x10000 }, (_, index) => entry(`${index}`))],
+      ["name", [entry("a"), entry("é".repeat(0x8000))]],
+      ["entry size", [entry("a"), entry("huge.webm", 0x100000000)]],
+      ["local offset", [entry("a.webm", 0xffffffff), entry("b.webm")]],
+      ["central offset", [entry("a.webm", 0xfffffff0)]],
+    ];
+    for (const [label, files] of cases) {
+      const error = await createZip(files).then(() => null, (error: unknown) => error);
+      expect(error, label).toBeInstanceOf(ZipLimitError);
+      expect((error as Error).name).toBe("ZipLimitError");
+    }
+    expect(reads).toBe(0);
   });
 
   it("writes a valid archive with no entries", async () => {
@@ -57,6 +95,7 @@ describe("createZip", () => {
 async function readCentralDirectory(zip: Blob) {
   const data = new Uint8Array(await zip.arrayBuffer());
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  // Bit 11 declares UTF-8 names; without it readers must decode CP437.
   const decoder = new TextDecoder();
   const end = data.byteLength - 22;
   expect(view.getUint32(end, true)).toBe(0x06054b50);
@@ -74,6 +113,8 @@ async function readCentralDirectory(zip: Blob) {
     const local = view.getUint32(offset + 42, true);
     expect(view.getUint32(local, true)).toBe(0x04034b50);
     const localNameLength = view.getUint16(local + 26, true);
+    expect(view.getUint16(offset + 8, true) & 0x0800).toBe(0x0800);
+    expect(view.getUint16(local + 6, true) & 0x0800).toBe(0x0800);
     const dataStart = local + 30 + localNameLength + view.getUint16(local + 28, true);
     entries.push({
       path: decoder.decode(data.subarray(offset + 46, offset + 46 + nameLength)),

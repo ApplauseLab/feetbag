@@ -106,14 +106,15 @@ Browser heap metrics were not used as a proxy for Blob-backed resident memory.
   worker, with explicit cancellation/lifetime tests and transfer/backpressure design.
 - ZIP entries use method 0 (stored), with no compression or ZIP64 support. Size
   and offset fields are 32-bit; entry counts and UTF-8 name lengths are 16-bit.
-  The writer does not currently reject overflow; archives beyond these format
-  limits are unsupported and can be invalid. Browser memory/storage limits may
-  be reached much earlier. “Multiple artifacts” does not mean unlimited archive size.
-- Streaming download support, ZIP64/overflow validation, compression, and worker
+  Names set the UTF-8 flag (bit 11). The writer rejects archives beyond these
+  limits with `ZipLimitError` from Blob sizes, before reading any bytes. Browser
+  memory/storage limits may be reached much earlier. “Multiple artifacts” does
+  not mean unlimited archive size.
+- Streaming download support, ZIP64, compression, and worker
   scheduling are separate product/format work. They are not prerequisites for
   removing the confirmed redundant copies, and are not represented as implemented.
 
 Correctness remains covered by central-directory/local-header parsing, independent
-`node:zlib` CRC-32 comparison, empty/UTF-8 entries, binary Blob slices and repeated
+`node:zlib` CRC-32 comparison, Python `zipfile` decoding, limit rejection, empty/UTF-8 entries, binary Blob slices and repeated
 exports, snapshot tests, and Chromium download/export flows. Timing measurements
 are manual evidence, not flaky performance assertions in CI.
