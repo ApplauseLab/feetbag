@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { commentOnElement, openDemo, openPanel, panel, uniqueSession } from "./support";
 
-test("remounting persists committed feedback and never blocks a storage upgrade", async ({ page }, testInfo) => {
+test("remounts persist committed feedback and a later storage upgrade is not blocked", async ({ page }, testInfo) => {
   await openDemo(page, "/orders", uniqueSession(testInfo));
   await openPanel(page);
   await commentOnElement(page, page.getByRole("button", { name: "Add Everyday Tote to bag" }), "Survives remounts");

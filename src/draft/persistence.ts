@@ -1,6 +1,9 @@
 import { FeedbackDraftClosedError, FeedbackDraftConflictError, openFeedbackDraft, type FeedbackDraftIdentity, type FeedbackDraftStore } from "../draft-store";
 import type { FeedbackDraft } from "./items";
 
+const UPGRADED_ELSEWHERE = "Feedback storage was updated by another page. Keep this page open and export before reloading.";
+const upgradedElsewhere = (cause: unknown) => cause instanceof FeedbackDraftClosedError && cause.versionChanged;
+
 /** Owns hydration/save ordering and conflict handling for one mounted draft. */
 export function createDraftPersistence(options: {
   readonly identity: FeedbackDraftIdentity;
@@ -32,8 +35,8 @@ export function createDraftPersistence(options: {
       if (disposed || error) return;
       error = cause instanceof FeedbackDraftConflictError
         ? "This feedback draft changed in another widget or tab. Your feedback is still here; export it before reopening."
-        : cause instanceof FeedbackDraftClosedError && cause.versionChanged
-          ? "Feedback storage was updated by another page. Keep this page open and export before reloading."
+        : upgradedElsewhere(cause)
+          ? UPGRADED_ELSEWHERE
           : "Feedback could not be saved in this browser. Keep this page open and export before leaving.";
       options.onChange();
     });
@@ -84,7 +87,9 @@ export function createDraftPersistence(options: {
         if (disposed) return false;
         error = cause instanceof FeedbackDraftConflictError
           ? "This feedback draft changed in another widget or tab. Reopen before clearing it; your feedback is still here."
-          : "Feedback could not be cleared from browser storage.";
+          : upgradedElsewhere(cause)
+            ? UPGRADED_ELSEWHERE
+            : "Feedback could not be cleared from browser storage.";
         options.onChange();
         return false;
       }

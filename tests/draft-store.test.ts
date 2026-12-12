@@ -179,6 +179,21 @@ describe("openFeedbackDraft", () => {
     await expect(store.close()).resolves.toBeUndefined();
   });
 
+  it("yields to an upgrade requested while the active draft is still resolving", async () => {
+    const connections = trackConnections();
+    const tracked = indexedDB;
+    let upgrade = null as Promise<"upgraded" | "blocked"> | null;
+    Object.assign(globalThis, { indexedDB: { open: (name: string, version?: number) => {
+      const request = tracked.open(name, version);
+      request.addEventListener("success", () => { upgrade = upgradeDraftDatabase(connections.factory); });
+      return request;
+    } } });
+    const saving = openFeedbackDraft<{ note: string }>(identity).then((store) => store.save({ note: "after upgrade" }));
+    await expect(saving).rejects.toMatchObject({ name: "FeedbackDraftClosedError", versionChanged: true });
+    expect(await upgrade).toBe("upgraded");
+    expect(connections.open()).toBe(0);
+  });
+
   it("closes a connection that opens after its blocked request was rejected", async () => {
     const connections = trackConnections();
     const tracked = indexedDB;

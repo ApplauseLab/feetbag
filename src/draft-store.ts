@@ -46,26 +46,28 @@ const writeQueues = new Map<string, Promise<void>>();
 
 export async function openFeedbackDraft<T>(identity: FeedbackDraftIdentity): Promise<FeedbackDraftStore<T>> {
   const opened = await openDatabase();
-  const namespace = JSON.stringify([identity.origin, identity.projectKey, identity.environment]);
-  const explicitSessionId = normalizedSessionId(identity.reviewSessionId);
-  const activeDraft = await getOrCreateActiveDraft(opened, namespace, explicitSessionId).catch((cause) => {
-    opened.close();
-    throw cause;
-  });
-  const draftKey = JSON.stringify([namespace, activeDraft.id]);
-  let loadedRevision: number | null = null;
   let database: IDBDatabase | null = opened;
   let closedError: FeedbackDraftClosedError | null = null;
-  let closing: Promise<void> | null = null;
-  let started: Promise<unknown> = Promise.resolve();
-
   const release = (error: FeedbackDraftClosedError) => {
     closedError ??= error;
     database?.close();
     database = null;
   };
-  // An open connection blocks upgrades in every tab. Yield it; in-flight transactions still finish.
+  // An open connection blocks upgrades in every tab, even while the active draft resolves.
+  // Yield it at once; in-flight transactions still finish.
   opened.onversionchange = () => release(new FeedbackDraftClosedError(true));
+
+  const namespace = JSON.stringify([identity.origin, identity.projectKey, identity.environment]);
+  const explicitSessionId = normalizedSessionId(identity.reviewSessionId);
+  const activeDraft = await getOrCreateActiveDraft(opened, namespace, explicitSessionId).catch((cause) => {
+    const error = closedError ?? cause;
+    release(new FeedbackDraftClosedError(false));
+    throw error;
+  });
+  const draftKey = JSON.stringify([namespace, activeDraft.id]);
+  let loadedRevision: number | null = null;
+  let closing: Promise<void> | null = null;
+  let started: Promise<void> = Promise.resolve();
 
   const connection = () => {
     if (!database) throw closedError;
@@ -76,7 +78,8 @@ export async function openFeedbackDraft<T>(identity: FeedbackDraftIdentity): Pro
     const refusal = closedError ?? (closing && new FeedbackDraftClosedError(false));
     if (refusal) return Promise.reject(refusal);
     const result = operation();
-    started = Promise.allSettled([started, result]);
+    // Retain only settlement, not results such as hydrated Blobs.
+    started = Promise.allSettled([started, result]).then(() => undefined);
     return result;
   };
 

@@ -144,6 +144,16 @@ describe("draft persistence", () => {
     } finally { persistence.dispose(); }
   });
 
+  it("reports an upgrade elsewhere when clearing after storage closed", async () => {
+    const persistence = createDraftPersistence({ identity, snapshot: () => edited, onHydrate: () => undefined, onChange: () => undefined });
+    try {
+      await persistence.ready;
+      expect(await upgradeDraftDatabase()).toBe("upgraded");
+      expect(await persistence.clear()).toBe(false);
+      expect(persistence.error()).toBe("Feedback storage was updated by another page. Keep this page open and export before reloading.");
+    } finally { persistence.dispose(); }
+  });
+
   it("rejects clearing a draft overwritten by another widget", async () => {
     const persistence = createDraftPersistence({ identity, snapshot: () => empty, onHydrate: () => undefined, onChange: () => undefined });
     try {
