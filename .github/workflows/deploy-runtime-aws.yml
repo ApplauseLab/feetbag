@@ -7,6 +7,10 @@ on:
         description: Runtime channel to update
         required: true
         default: staging
+      version:
+        description: Full SHA of an already published release to promote or roll back to (skips build and tests)
+        required: false
+        default: ''
   push:
     branches:
       - main
@@ -27,23 +31,31 @@ jobs:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: '1.4.0'
+          bun-version-file: .bun-version
       - run: bun install --frozen-lockfile
-      - run: bun run test
-      - run: bun run typecheck
+      - if: ${{ !inputs.version }}
+        run: bun run test
+      - if: ${{ !inputs.version }}
+        run: bun run typecheck
       - run: bun run test:e2e:install
       # The e2e web server builds dist once. Publish those exact tested bytes.
-      - run: bun run test:e2e
+      - if: ${{ !inputs.version }}
+        run: bun run test:e2e
         env:
           CI: 'true'
+      # Promotion reuses the published runtime; only the smoke test's loader is built.
+      - if: ${{ inputs.version }}
+        run: bun run build
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION || 'eu-central-1' }}
       - name: Deploy runtime
+        id: deploy
         env:
           CHANNEL: ${{ github.event.inputs.channel || 'staging' }}
-          VERSION: ${{ github.sha }}
+          VERSION: ${{ inputs.version || github.sha }}
+          PROMOTE_ONLY: ${{ inputs.version && 'true' || 'false' }}
           RUNTIME_FILE: dist/runtime/index.js
           REQUIRE_MAIN_HEAD: ${{ github.event_name == 'push' }}
           AWS_REGION: ${{ vars.AWS_REGION || 'eu-central-1' }}
@@ -51,5 +63,41 @@ jobs:
           FEETBAG_RUNTIME_BASE_URL: ${{ vars.FEETBAG_RUNTIME_BASE_URL }}
           PRESIGN_RUNTIME_URL: ${{ vars.PRESIGN_RUNTIME_URL || 'false' }}
           PRESIGN_EXPIRES_IN: ${{ vars.PRESIGN_EXPIRES_IN || '43200' }}
+          SKIP_DELIVERY_VERIFICATION: ${{ vars.SKIP_DELIVERY_VERIFICATION || 'false' }}
           CLOUDFRONT_DISTRIBUTION_ID: ${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}
         run: ./scripts/deploy-runtime-aws.sh
+      # Stale runs report promoted=false, so they never smoke-test (or roll back) another release.
+      - name: Smoke test hosted runtime in Chromium
+        id: smoke
+        if: ${{ steps.deploy.outputs.promoted == 'true' && vars.PRESIGN_RUNTIME_URL != 'true' && vars.SKIP_DELIVERY_VERIFICATION != 'true' }}
+        env:
+          CI: 'true'
+          CHANNEL: ${{ github.event.inputs.channel || 'staging' }}
+          FEETBAG_RUNTIME_BASE_URL: ${{ vars.FEETBAG_RUNTIME_BASE_URL }}
+        run: FEETBAG_SMOKE_MANIFEST_URL="${FEETBAG_RUNTIME_BASE_URL%/}/channels/${CHANNEL}.json" bunx playwright test --config tests/smoke/playwright.config.ts
+      # The job stays failed; this only moves live apps back to the previously verified release.
+      - name: Roll back channel after failed smoke test
+        if: ${{ failure() && steps.smoke.conclusion == 'failure' && steps.deploy.outputs.previous_version != '' }}
+        env:
+          CHANNEL: ${{ github.event.inputs.channel || 'staging' }}
+          VERSION: ${{ steps.deploy.outputs.previous_version }}
+          FAILED_VERSION: ${{ inputs.version || github.sha }}
+          PROMOTE_ONLY: 'true'
+          AWS_REGION: ${{ vars.AWS_REGION || 'eu-central-1' }}
+          FEETBAG_RUNTIME_BUCKET: ${{ vars.FEETBAG_RUNTIME_BUCKET }}
+          FEETBAG_RUNTIME_BASE_URL: ${{ vars.FEETBAG_RUNTIME_BASE_URL }}
+          PRESIGN_RUNTIME_URL: 'false'
+          CLOUDFRONT_DISTRIBUTION_ID: ${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}
+        run: |
+          if ./scripts/deploy-runtime-aws.sh; then
+            echo "**Smoke test FAILED for \`${FAILED_VERSION}\`; rolled \`${CHANNEL}\` back to verified \`${VERSION}\`.**" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "**Smoke test FAILED for \`${FAILED_VERSION}\` and rollback of \`${CHANNEL}\` to \`${VERSION}\` FAILED; check the channel now.**" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+      - name: Report failed smoke test without rollback target
+        if: ${{ failure() && steps.smoke.conclusion == 'failure' && steps.deploy.outputs.previous_version == '' }}
+        env:
+          CHANNEL: ${{ github.event.inputs.channel || 'staging' }}
+          FAILED_VERSION: ${{ inputs.version || github.sha }}
+        run: echo "**Smoke test FAILED for \`${FAILED_VERSION}\`; no different previous release, so \`${CHANNEL}\` is LEFT ON THE FAILING RELEASE. Promote a known-good SHA.**" >> "$GITHUB_STEP_SUMMARY"
