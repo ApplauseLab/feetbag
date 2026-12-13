@@ -8,6 +8,12 @@ hosts when the runtime channel they load is promoted. Pinned-runtime hosts
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-12
+
+First public npm release of `@applauselab/feetbag`, licensed under MIT.
+Both the live loader and bundled runtime are included. Hosted runtime channels
+are operated and promoted separately; publishing npm does not promote a channel.
+
 ### Package (loader + pinned runtime; needs a host upgrade)
 
 - Fixed: declarations resolve in Bundler, NodeNext and Node16 mode with library

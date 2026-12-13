@@ -8,15 +8,18 @@ Local feedback capture for staging apps. Feedback stays in the browser until exp
 
 ## Install
 
-The public npm release is being prepared as `@applauselab/feetbag`. Once published,
-install with any package manager (npm, Yarn, pnpm, or Bun):
+Feetbag is available on [public npm](https://www.npmjs.com/package/@applauselab/feetbag)
+as `@applauselab/feetbag`. Install with any package manager (npm, Yarn, pnpm, or Bun):
 
 ```sh
 npm install @applauselab/feetbag
 ```
 
-Until publication, clone this repository and run `bun install --frozen-lockfile`
-and `bun run demo` to try it locally. Public npm installs will require no registry token.
+Public npm installs require no registry token. Start with the
+[installation guide](https://feetbag.applauselab.ai/docs/getting-started/installation/)
+or [framework examples](https://feetbag.applauselab.ai/docs/getting-started/frameworks/).
+To run the local demo from source, clone this repository, run
+`bun install --frozen-lockfile`, then `bun run demo`.
 
 ### Package support
 
