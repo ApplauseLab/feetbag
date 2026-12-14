@@ -71,6 +71,7 @@ export interface AnnotationCanvasOptions {
 export interface AnnotationCanvas {
   readonly annotations: () => readonly ScreenshotAnnotation[];
   readonly tool: () => AnnotationTool;
+  readonly isDragging: () => boolean;
   readonly setTool: (tool: AnnotationTool) => void;
   readonly undo: () => void;
   /** Removes the selected annotation. Returns false when nothing is selected. */
@@ -305,6 +306,7 @@ export function createAnnotationCanvas(options: AnnotationCanvasOptions): Annota
   return {
     annotations: () => annotations,
     tool: () => tool,
+    isDragging: () => drag !== null,
     setTool: (next) => {
       releaseDrag();
       if (options.manipulation === "select-tool" && tool === "select" && next !== "select") selectedId = null;

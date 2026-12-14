@@ -5,6 +5,7 @@ import {
   Check,
   ChevronRight,
   Circle,
+  CircleHelp,
   Download,
   Ellipsis,
   Mic,
@@ -24,6 +25,10 @@ import {
   Video,
   X,
 } from "lucide";
+
+export function helpIcon() {
+  return lucideIcon("circle-help", CircleHelp);
+}
 
 export function screenshotIcon() {
   return lucideIcon("camera", Camera);

@@ -1,6 +1,49 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { exportZip, openDemo, openPanel, panel, uniqueSession } from "./support";
 
+test("switches tools, opens help and edits text without leaking shortcuts", async ({ page }, testInfo) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, "platform", { value: "MacIntel" }));
+  await openDemo(page, "/orders", uniqueSession(testInfo));
+  await keepHostRepainting(page);
+  await openPanel(page);
+  await panel(page).getByRole("button", { name: "Add screenshot" }).click();
+  await panel(page).getByRole("button", { name: "Entire selected surface" }).click();
+  const canvas = page.locator(".afw-page-annotation-canvas");
+  await expect(canvas).toBeVisible();
+  const active = page.locator(".afw-page-annotation-toolbar [aria-pressed=true]");
+  for (const [label, keys] of Object.entries({ Select: "1v", Draw: "2d", Circle: "3c", Rectangle: "4r", Arrow: "5a", Text: "6t" })) {
+    for (const key of keys) {
+      await page.keyboard.press(label === "Select" ? "2" : "1");
+      await page.keyboard.press(key);
+      await expect(active).toHaveAccessibleName(label);
+    }
+  }
+  await page.keyboard.press("Shift+Slash");
+  const dialog = page.getByRole("dialog", { name: "Keyboard shortcuts" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText("⌘");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await page.evaluate(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "&", code: "Digit1" })));
+  await expect(active).toHaveAccessibleName("Select");
+  await page.getByRole("button", { name: "Keyboard shortcuts" }).click();
+  await dialog.getByRole("button", { name: /Rectangle/ }).click();
+  await expect(active).toHaveAccessibleName("Rectangle");
+  await dragOn(page, canvas, [0.2, 0.2], [0.4, 0.4]);
+  await page.keyboard.press("Escape");
+  await expect(canvas).toBeVisible();
+  await page.keyboard.press("Meta+z");
+  expect(await inkedPixels(canvas)).toBe(0);
+  await page.keyboard.press("6");
+  await clickOn(page, canvas, [0.5, 0.5]);
+  await page.keyboard.type("draw 123?");
+  await page.keyboard.press("Control+Enter");
+  await expect(canvas).toBeVisible();
+  await page.keyboard.press("Meta+Enter");
+  const [shot] = (await exportZip(page, "Export 1 item")).json().screenshots;
+  expect(shot.annotations).toMatchObject([{ kind: "text", text: "draw 123?" }]);
+});
+
 test("adds text, moves a shape, and undoes in the screenshot editor", async ({ page }, testInfo) => {
   await openDemo(page, "/orders", uniqueSession(testInfo));
   await keepHostRepainting(page);
@@ -40,6 +83,13 @@ test("draws on the page while recording, keeps drawings per route, and removes t
   await expect(toolbar.getByRole("button", { name: "Stop recording" })).toBeVisible();
   const canvas = page.locator(".afw-recording-annotation-canvas");
   expect(await inkedPixels(canvas)).toBe(0);
+  await page.keyboard.press("4");
+  await expect(toolbar.getByRole("button", { name: "Navigate" })).toHaveAttribute("aria-pressed", "true");
+  await toolbar.getByRole("button", { name: "Navigate" }).focus();
+  await page.keyboard.press("r");
+  await expect(toolbar.getByRole("button", { name: "Rectangle" })).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("0");
+  await expect(toolbar.getByRole("button", { name: "Navigate" })).toHaveAttribute("aria-pressed", "true");
 
   await toolbar.getByRole("button", { name: "Rectangle" }).click();
   await dragOn(page, canvas, [0.3, 0.3], [0.5, 0.5]);
@@ -47,7 +97,7 @@ test("draws on the page while recording, keeps drawings per route, and removes t
   const twoShapes = await inkedPixels(canvas);
   expect(twoShapes).toBeGreaterThan(0);
 
-  await toolbar.getByRole("button", { name: "Undo" }).click();
+  await page.keyboard.press("Control+z");
   const oneShape = await inkedPixels(canvas);
   expect(oneShape).toBeGreaterThan(0);
   expect(oneShape).toBeLessThan(twoShapes);

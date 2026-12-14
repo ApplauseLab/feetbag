@@ -2,23 +2,11 @@ import { observePageNavigation } from "../page-navigation.js";
 import { applyTheme, type FeedbackWidgetThemeName } from "../widget/theme.js";
 import type { FeedbackPageContext } from "../types.js";
 import { pageContext, samePage } from "../page-context.js";
-import { clamp, formatDuration, iconButton, iconTextButton, isEditableEventTarget, node, shieldWidgetEvents } from "../widget/dom.js";
+import { clamp, formatDuration, iconButton, iconTextButton, node, shieldWidgetEvents } from "../widget/dom.js";
 import { cancelRecordingFrame, requestRecordingFrame } from "../widget/frames.js";
-import {
-  arrowIcon,
-  circleIcon,
-  cursorIcon,
-  micIcon,
-  micOffIcon,
-  moveIcon,
-  navigateIcon,
-  pencilIcon,
-  rectangleIcon,
-  stopIcon,
-  textIcon,
-  undoIcon,
-} from "../widget/icons.js";
-import { createAnnotationCanvas, type AnnotationDocument, type AnnotationTool } from "./canvas.js";
+import { micIcon, micOffIcon, moveIcon, stopIcon } from "../widget/icons.js";
+import { createAnnotationCanvas, type AnnotationDocument } from "./canvas.js";
+import { annotationControls } from "./shortcuts.js";
 
 export interface RecordingAnnotationOverlay {
   readonly width: number;
@@ -108,21 +96,14 @@ export function createRecordingAnnotationOverlay(options: { theme?: FeedbackWidg
   document.body.append(overlay);
   window.addEventListener("resize", onResize);
   window.addEventListener("scroll", onScroll, { passive: true });
-  document.addEventListener("keydown", onKeyDown, true);
+  const controls = annotationControls(toolbar, annotationCanvas);
   renderToolbar();
   annotationCanvas.refresh();
 
   function renderToolbar() {
     toolbar.replaceChildren(
       toolbarHandle(),
-      toolButton("Navigate", navigateIcon(), "navigate"),
-      toolButton("Select", cursorIcon(), "select"),
-      toolButton("Draw", pencilIcon(), "draw"),
-      toolButton("Circle", circleIcon(), "circle"),
-      toolButton("Rectangle", rectangleIcon(), "rectangle"),
-      toolButton("Arrow", arrowIcon(), "arrow"),
-      toolButton("Text", textIcon(), "text"),
-      iconButton("Undo", undoIcon(), () => annotationCanvas.undo()),
+      ...controls.buttons,
       micButton(),
       displayAudioStatus,
       timer,
@@ -194,29 +175,9 @@ export function createRecordingAnnotationOverlay(options: { theme?: FeedbackWidg
     renderToolbar();
   }
 
-  function toolButton(label: string, icon: SVGSVGElement, tool: AnnotationTool) {
-    const element = iconButton(label, icon, () => annotationCanvas.setTool(tool));
-    element.dataset.recordingTool = tool;
-    element.className = annotationCanvas.tool() === tool ? "afw-button afw-icon-button" : "afw-button secondary afw-icon-button";
-    return element;
-  }
-
   function refreshMode() {
-    const tool = annotationCanvas.tool();
-    canvas.style.pointerEvents = tool === "navigate" ? "none" : "auto";
-    toolbar.querySelectorAll<HTMLButtonElement>("[data-recording-tool]").forEach((element) => {
-      element.className = element.dataset.recordingTool === tool ? "afw-button afw-icon-button" : "afw-button secondary afw-icon-button";
-    });
-  }
-
-  function onKeyDown(event: KeyboardEvent) {
-    if (isEditableEventTarget(event.target)) return;
-    const handled = event.key === "Escape"
-      ? annotationCanvas.clearSelection()
-      : (event.key === "Delete" || event.key === "Backspace") && annotationCanvas.tool() === "select" && annotationCanvas.deleteSelected();
-    if (!handled) return;
-    event.preventDefault();
-    event.stopPropagation();
+    canvas.style.pointerEvents = annotationCanvas.tool() === "navigate" ? "none" : "auto";
+    controls.refresh();
   }
 
   return {
@@ -229,7 +190,7 @@ export function createRecordingAnnotationOverlay(options: { theme?: FeedbackWidg
       pages.clear();
       annotationCanvas.destroy();
       cleanupToolbarDrag?.();
-      document.removeEventListener("keydown", onKeyDown, true);
+      controls.destroy();
       window.removeEventListener("resize", onResize);
       window.removeEventListener("scroll", onScroll);
       if (scrollFrame !== null) cancelRecordingFrame(scrollFrame);
