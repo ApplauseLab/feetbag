@@ -68,6 +68,7 @@ describe("widget recording controls", () => {
       "Arrow",
       "Text",
       "Undo",
+      "Keyboard shortcuts",
       "Mic on",
       "Stop recording",
     ]);

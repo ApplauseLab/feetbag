@@ -80,6 +80,24 @@ export const styles = `
 .afw-selection-overlay,.afw-page-annotation,.afw-page-annotation-toolbar,.afw-recording-annotation-toolbar{font:14px/1.45 "AFW Geist",Geist,Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
 .afw-recording-toolbar-handle{border-radius:8px}
 .afw-page-annotation{outline-color:var(--afw-accent)}
+.afw-page-annotation-toolbar,.afw-recording-annotation-toolbar{width:max-content}
+.afw-page-annotation-toolbar{max-width:calc(100vw - 24px);box-sizing:border-box;flex-wrap:wrap;justify-content:center}
+.afw-button[data-annotation-tool],.afw-button[data-recording-tool]{position:relative;min-width:40px;min-height:36px}
+.afw-tool-key{position:absolute;bottom:2px;right:4px;font:500 10px/1 system-ui,sans-serif;opacity:.75;pointer-events:none}
+.afw-button:has(.afw-tool-key)+.afw-button:not(:has(.afw-tool-key)){margin-left:7px;position:relative}
+.afw-button:has(.afw-tool-key)+.afw-button:not(:has(.afw-tool-key))::before{content:"";position:absolute;left:-7px;height:18px;border-left:1px solid #ddd}
+@media (hover:none) and (pointer:coarse){.afw-tool-key{display:none}}
+@media (max-width:660px){.afw-page-annotation-toolbar{top:60px}}
+.afw-shortcuts{position:fixed;inset:0;margin:auto;padding:0;width:min(360px,calc(100vw - 24px));max-height:calc(100dvh - 32px);overflow:auto;border:0;border-radius:16px;background:white;color:var(--afw-ink);box-shadow:0 12px 48px rgba(var(--afw-shadow-rgb),.24);pointer-events:auto;cursor:default;font:inherit}
+.afw-shortcuts::backdrop{background:rgba(15,23,42,.35)}
+.afw-shortcuts-content{padding:14px}
+.afw-shortcuts-header{display:flex;align-items:center;justify-content:space-between;font-size:16px;font-weight:600;margin:0 0 8px 8px}
+.afw-shortcuts hr{border:0;border-top:1px solid #ddd;margin:8px}
+.afw-shortcuts .afw-shortcut-row{box-sizing:border-box;display:flex;align-items:center;gap:8px;width:100%;margin:0;padding:6px 8px;background:transparent;color:inherit;font:inherit;font-size:13px;text-align:left;border:0;border-radius:8px}
+.afw-shortcuts button.afw-shortcut-row{cursor:pointer}
+.afw-shortcuts button.afw-shortcut-row:is(:hover,:focus-visible){background:var(--afw-tint-strong)}
+.afw-shortcut-row span{flex:1}
+.afw-shortcut-row kbd{font:500 12px/20px system-ui,sans-serif;min-width:14px;padding:0 5px;text-align:center;border-radius:5px;border:1px solid #ddd;background:#f8f8f8}
 .afw-selection-box{border-color:var(--afw-accent);background:var(--afw-selection)}
 .afw-hover-box{position:fixed;z-index:2147483646;pointer-events:none;border:2px solid var(--afw-accent);border-radius:6px;background:var(--afw-selection)}
 @media (max-width:520px){.afw-root{right:12px;bottom:12px}.afw-row{grid-template-columns:1fr}.afw-panel{width:calc(100vw - 24px)}.afw-recording-annotation-toolbar{width:calc(100vw - 16px);bottom:calc(8px + env(safe-area-inset-bottom));max-height:calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom))}.afw-recording-annotation-toolbar .afw-button,.afw-recording-toolbar-handle{min-width:44px;min-height:44px}}
